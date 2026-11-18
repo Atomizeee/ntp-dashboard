@@ -5,76 +5,30 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - run: python -m unittest discover -s tests -t . -v
+      - name: Unit tests (Python 3.13 in Docker)
+        run: |
+          cid=$(docker create -w /src python:3.13-alpine python -m unittest discover -s tests -t . -v)
+          docker cp . "$cid":/src
+          docker start -a "$cid"; rc=$?
+          docker rm "$cid" >/dev/null
+          exit $rc
+      - name: JavaScript syntax check
+        run: |
+          if command -v node >/dev/null; then node --check app/static/app.js; else echo "node not installed, skipped"; fi
 
   image:
     needs: test
-    if: github.event_name != 'pull_request' && github.server_url == 'https://github.com'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    env:
-      # Docker Hub is used only when both secrets exist (Settings > Secrets and variables > Actions).
-      DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-      DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    runs-on: ubuntu-latest   # needs a runner that can use Docker
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Log in to Docker Hub
-        if: env.DH_USER != '' && env.DH_TOKEN != ''
-        uses: docker/login-action@v3
-        with:
-          username: ${{ env.DH_USER }}
-          password: ${{ env.DH_TOKEN }}
-      - name: Image names
-        id: names
-        run: |
-          repo=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          {
-            echo "list<<EOF"
-            echo "ghcr.io/$repo"
-            if [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]; then echo "$DH_USER/${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]'; fi
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ steps.names.outputs.list }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-      - name: Update Docker Hub overview
-        if: env.DH_USER != '' && env.DH_TOKEN != '' && startsWith(github.ref, 'refs/tags/v')
-        uses: peter-evans/dockerhub-description@v4
-        with:
-          username: ${{ env.DH_USER }}
-          password: ${{ env.DH_TOKEN }}
-          repository: ${{ env.DH_USER }}/${{ github.event.repository.name }}
-          short-description: "Web dashboard for any NTP server (chrony, ntpd, pfSense, GPS/PPS)"
-          readme-filepath: ./DOCKERHUB.md
+      - name: Build image
+        run: docker build -t ntp-dashboard:ci .
+      - name: Import check
+        run: docker run --rm ntp-dashboard:ci python -c "import app.server, app.monitor, app.selftest; print('ok')"
