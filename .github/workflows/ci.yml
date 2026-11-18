@@ -74,5 +74,5 @@ jobs:
           username: ${{ env.DH_USER }}
           password: ${{ env.DH_TOKEN }}
           repository: ${{ env.DH_USER }}/${{ github.event.repository.name }}
-          short-description: "Web dashboard for any NTP server (chrony, ntpd, pfSense, GPS/PPS)"
+          short-description: "Web dashboard for any NTP servers (chrony, ntpd, pfSense, GPS/PPS)"
           readme-filepath: ./DOCKERHUB.md
