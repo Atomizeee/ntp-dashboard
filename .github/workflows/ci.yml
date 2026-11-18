@@ -67,3 +67,12 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Update Docker Hub overview
+        if: env.DH_USER != '' && env.DH_TOKEN != '' && startsWith(github.ref, 'refs/tags/v')
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ env.DH_USER }}
+          password: ${{ env.DH_TOKEN }}
+          repository: ${{ env.DH_USER }}/${{ github.event.repository.name }}
+          short-description: "Web dashboard for any NTP server (chrony, ntpd, pfSense, GPS/PPS)"
+          readme-filepath: ./DOCKERHUB.md
