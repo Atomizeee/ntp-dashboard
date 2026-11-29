@@ -78,7 +78,7 @@ git remote add github https://github.com/Atomizeee/ntp-dashboard.git
 git push github main --tags
 ```
 
-3. On GitHub the workflow in `.github/workflows/` runs by itself. Under Settings > Actions > General, set **Workflow permissions** to *Read and write* so the image can be published to `ghcr.io/Atomizeee/ntp-dashboard`.
+3. On GitHub the workflow in `.github/workflows/` runs by itself. Under Settings > Actions > General, set **Workflow permissions** to *Read and write* so the image can be published to `ghcr.io/atomizeee/ntp-dashboard`.
 4. Replace `Atomizeee` in the README's `git clone` line.
 5. Optional: keep Gitea as the main copy and let it mirror to GitHub: Repository > Settings > Mirror settings > **Push mirror**, with a GitHub personal access token.
 

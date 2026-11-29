@@ -1,9 +1,13 @@
 # Runs the published image, no build needed.
 #   docker compose -f docker-compose.hub.yml up -d
-# Replace the image name with your own, e.g. ghcr.io/Atomizeee/ntp-dashboard:latest
+# Replace the image name with your own, e.g. ghcr.io/atomizeee/ntp-dashboard:latest
 services:
   ntp-dashboard:
-    image: ghcr.io/Atomizeee/ntp-dashboard:latest
+<<<<<<< HEAD
+    image: ghcr.io/atomizeee/ntp-dashboard:latest
+=======
+    image: ghcr.io/atomizeee/ntp-dashboard:latest
+>>>>>>> github/main
     container_name: ntp-dashboard
     restart: unless-stopped
     init: true

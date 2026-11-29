@@ -45,7 +45,7 @@ Create a folder with two files.
 ```yaml
 services:
   ntp-dashboard:
-    image: atomizeee/ntp-dashboard:latest   # or ghcr.io/Atomizeee/ntp-dashboard:latest
+    image: atomizeee/ntp-dashboard:latest   # or ghcr.io/atomizeee/ntp-dashboard:latest
     container_name: ntp-dashboard
     restart: unless-stopped
     init: true
