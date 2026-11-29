@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.0
+
+- **NTP clients (chrony).** A new card lists the machines that use your server: address, last request, average interval, requests and dropped packets, with a filter, an active count and a history chart. It reads the data through a small optional agent (`agent/chrony-agent.py`) that runs on the NTP server, because chrony shows its client list only to local programs. See `docs/clients.md`.
+- The agent also supplies the request counters for the "NTP clients served" panel, which stayed empty when the dashboard ran on another machine.
+- `CLIENTS_VIEW=masked` hides the host part of client addresses and `count` hides the list completely.
+- `python -m app.selftest` checks the agent, and `/api/raw` includes its output.
+- **Sign-in page.** Set `AUTH_USER` and `AUTH_PASSWORD` (or `AUTH_PASSWORD_HASH`) and the dashboard shows a login page, keeps you signed in with a signed cookie and has a Sign out button. Passwords can be stored as an scrypt hash: `python -m app.passwd`. Repeated wrong passwords are slowed down (30 s, 60 s, 2 min … up to 15 min), sign-in forms from other websites are refused, and a changed password ends all sessions. The old `BASIC_AUTH_*` pop-up still works.
+- **Login screen with a live globe.** The right half shows a globe with the satellites your receiver sees now and the server's UTC time to the millisecond, synchronised against the server (browser difference shown). Anyone can see this page, so the position is rounded to whole degrees; `LOGIN_PREVIEW=clock` shows only the clock, `off` shows nothing, and `HIDE_POSITION=true` also hides the globe.
+- Sign-in works behind a reverse proxy that rewrites the Host header (the browser's own same-origin signal is trusted).
+- `TRUST_PROXY=true` for use behind a reverse proxy (client address and HTTPS for the cookie).
+- Not included yet: OpenID Connect (Authentik, Google) and TOTP. The session code is separate from the password check so they can be added.
+- Land outline: Natural Earth (public domain).
+- Tests: 81 (was 44).
+
+## 0.1.1
+
+- **Map follows the theme.** In dark mode the map is darkened, in light mode it stays light, and it switches live with the theme button or the operating system setting. `MAP_TILE_URL_DARK` can point to a real dark tile set.
+- Fixed charts freezing for a moment when a value was almost constant (for example a nanosecond-level offset): the axis tick loop could run away.
+- ntpd servers that list the undisciplined local clock (`127.127.1.x`, common on pfSense) are no longer shown as having a GPS or reference clock.
+- Clearer headline when the reference clock is locked but gpsd is unreachable.
+- Satellite data older than 60 seconds is no longer drawn after gpsd stops sending.
+- The gpsd reader no longer stops for good after an unexpected message.
+- NTP probes try IPv4 first, then one fallback address. Fixes public servers showing "no answer" on Docker hosts with IPv6 enabled but no working IPv6 route.
+- `/api/raw` no longer aborts when one ntpd association does not answer, and a closed browser tab no longer logs a traceback.
+- Tests: 44 (was 37).
+
 ## 0.1.0
 
 First public release.

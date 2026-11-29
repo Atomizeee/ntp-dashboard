@@ -115,3 +115,25 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 18px
 @media (prefers-reduced-motion: no-preference) { .banner { transition: border-color .3s; } }
 
 .kpis .span-all { grid-column: 1 / -1; color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+/* Dark page without a dedicated dark tile set: invert the normal tiles. Markers and controls are not affected. */
+.map.dark-tiles .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.75); }
+.map.dark-tiles .leaflet-control-attribution { background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--ink2); }
+.map.dark-tiles .leaflet-control-attribution a { color: var(--accent); }
+
+/* NTP clients */
+.client-sum { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 12px; }
+.client-sum div { display: flex; flex-direction: column; }
+.client-sum b { font: 650 20px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.client-sum span { color: var(--muted); font-size: 12px; }
+#clients-filter { font: inherit; color: var(--ink); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-width: 200px; }
+#clients-table .st { display: inline-flex; align-items: center; gap: 6px; font-family: var(--sans); }
+.dot.hollow { background: transparent; border: 2px solid var(--muted); width: 10px; height: 10px; box-sizing: border-box; }
+.dot.on { background: var(--ok); }
+.note.warn { color: var(--warn); }
+.num { text-align: right; }
+th.num { text-align: right; }
+
+#signout { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+#signout[hidden] { display: none; }
+#whoami { color: var(--muted); font-size: 12.5px; }

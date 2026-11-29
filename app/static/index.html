@@ -17,6 +17,7 @@
   <div class="top-right">
     <span class="conn" id="conn" data-state="wait">connecting</span>
     <button id="theme-btn" type="button" title="Switch theme">Theme: auto</button>
+    <form id="signout" method="post" action="/logout" hidden><span id="whoami"></span><button type="submit" title="Sign out">Sign out</button></form>
   </div>
 </header>
 
@@ -98,6 +99,16 @@
     <section class="card" id="gps-card" hidden>
       <h2>GPS receiver</h2>
       <dl class="kpis" id="gps-kpis"></dl>
+    </section>
+
+    <section class="card full" id="clients-card" hidden>
+      <div class="chart-head">
+        <h2>NTP clients <span class="hint" id="clients-hint"></span></h2>
+        <input type="search" id="clients-filter" placeholder="Filter by address" aria-label="Filter clients by address" autocomplete="off">
+      </div>
+      <div class="client-sum" id="clients-sum"></div>
+      <div class="scroll tall"><table id="clients-table"></table></div>
+      <div class="note" id="clients-note"></div>
     </section>
 
     <section class="card" id="srv-card" hidden>

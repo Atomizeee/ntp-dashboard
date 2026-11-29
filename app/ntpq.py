@@ -40,8 +40,8 @@ class NtpqSession:
         self._addr = None
 
     def __enter__(self) -> "NtpqSession":
-        family, stype, proto, _canon, addr = socket.getaddrinfo(
-            self.host, self.port, 0, socket.SOCK_DGRAM)[0]
+        infos = socket.getaddrinfo(self.host, self.port, 0, socket.SOCK_DGRAM)
+        family, stype, proto, _canon, addr = sorted(infos, key=lambda i: i[0] != socket.AF_INET)[0]
         self._sock = socket.socket(family, stype, proto)
         self._addr = addr
         return self
@@ -260,7 +260,11 @@ def raw_dump(host: str, port: int = 123, timeout: float = 2.0) -> str:
             lines.append(f"$ ntpq -c rv    (status word 0x{status:04x})")
             lines += [f"  {k}={v}" for k, v in sysvars.items()]
             for assoc, st in q.associations()[:MAX_ASSOCIATIONS]:
-                _s, pv = q.variables(assoc)
+                try:
+                    _s, pv = q.variables(assoc)
+                except NtpqError as e:
+                    lines.append(f"\n$ ntpq -c 'rv {assoc}'    ERROR: {e}")
+                    continue
                 lines.append(f"\n$ ntpq -c 'rv {assoc}'    (peer status 0x{st:04x}, selection {(st >> 8) & 7})")
                 lines += [f"  {k}={v}" for k, v in pv.items()]
     except (OSError, NtpqError) as e:

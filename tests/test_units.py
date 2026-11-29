@@ -3,9 +3,9 @@ import os
 import time
 import unittest
 
-from app import backends, chrony, ntpprobe, ntpq, sats
+from app import agent, backends, chrony, ntpprobe, ntpq, sats
 from app.config import Config
-from app.monitor import assess, find_refclock, median_ref_diff
+from app.monitor import assess, find_refclock, is_local_clock, median_ref_diff
 from app.store import Store
 from tests import fakes
 
@@ -184,6 +184,189 @@ class Assess(unittest.TestCase):
 
     def test_find_refclock_prefers_selected(self):
         self.assertEqual(find_refclock([{"mode": "#", "state": "-", "name": "NMEA"}, PPS])["name"], "PPS")
+
+
+LOCL = {"mode": "#", "state": "-", "name": "LOCL (127.127.1.0)", "reach": 0o377}
+
+
+class LocalClockFallback(unittest.TestCase):
+    """pfSense and many ntpd setups list an undisciplined local clock; it must not look like a GPS."""
+
+    def test_detection(self):
+        self.assertTrue(is_local_clock(LOCL))
+        self.assertFalse(is_local_clock({"mode": "#", "name": "GPS (127.127.20.0)"}))
+
+    def test_find_refclock_ignores_it(self):
+        self.assertIsNone(find_refclock([LOCL, net("10.0.0.1", "*")]))
+        self.assertEqual(find_refclock([LOCL, PPS])["name"], "PPS")
+
+    def test_firewall_with_local_clock_is_healthy_and_has_no_gps_check(self):
+        srcs = [net("a", "*"), net("b"), net("c"), LOCL]
+        a = assess(_srv(srcs, NET_TRACKING), None, PROBE_OK)
+        self.assertEqual((a["code"], a["level"]), ("network_synced", "ok"))
+        self.assertNotIn("pps", [c["id"] for c in a["checks"]])
+
+    def test_gpsd_unreachable_while_pps_locked_says_so(self):
+        a = assess(_srv([PPS]), dict(GPS_OK, connected=False), PROBE_OK)
+        self.assertEqual(a["code"], "gps_holdover")
+        self.assertIn("gpsd", a["title"])
+
+
+class Robustness(unittest.TestCase):
+    def test_gpsd_odd_messages_do_not_raise(self):
+        from app.gpsd import GpsdClient
+        c = GpsdClient("127.0.0.1", 1)
+        for raw in (b"[]", b"42", b"null", b'{"class":"PPS","clock_sec":null}', b'{"class":"SKY","satellites":[]}', b"not json"):
+            c.handle(raw)
+
+    def test_gpsd_stale_satellites_are_dropped(self):
+        from app.gpsd import GpsdClient
+        c = GpsdClient("127.0.0.1", 1)
+        c.handle(b'{"class":"SKY","satellites":[{"PRN":1,"used":true}]}')
+        self.assertEqual(len(c.snapshot()["sats"]), 1)
+        c._s["sky_ts"] -= 120
+        self.assertEqual(c.snapshot()["sats"], [])
+
+    def test_ipv4_is_tried_first(self):
+        import socket
+        infos = ntpprobe.resolve("localhost", 123)
+        self.assertEqual(infos[0][0], socket.AF_INET)
+
+
+FAKE_CHRONYC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_chronyc")
+TOKEN = "unit-test-token-0123456789"
+
+
+class ClientsParsing(unittest.TestCase):
+    CSV = ("192.168.1.20,120,0,6,6,12,0,0,127,4294967295\n"
+           "192.168.1.31,5,1,-2,127,900,0,0,127,-1\n"
+           "2001:db8:1:2::5,3,0,8,8,30,2,0,127,7\n")
+
+    def test_rows(self):
+        a, b, c = chrony.parse_clients(self.CSV)
+        self.assertEqual((a["addr"], a["ntp"], a["interval_s"], a["last_s"]), ("192.168.1.20", 120, 64.0, 12.0))
+        self.assertEqual((b["interval_s"], b["interval_limited_s"], b["ntp_drop"]), (0.25, None, 1))  # 127 = unknown
+        self.assertIsNone(a["cmd_last_s"])        # 4294967295 = never
+        self.assertEqual((c["cmd"], c["cmd_last_s"]), (2, 7.0))
+
+    def test_empty_and_short_lines(self):
+        self.assertEqual(chrony.parse_clients(""), [])
+        self.assertEqual(chrony.parse_clients("only,two\n,1,2,3,4,5\n"), [])
+
+    def test_mask(self):
+        self.assertEqual(chrony.mask_address("192.168.1.20"), "192.168.1.x")
+        self.assertEqual(chrony.mask_address("2001:db8:1:2::5"), "2001:db8:1::x")
+        self.assertEqual(chrony.mask_address("laptop.lan"), "hidden")
+
+
+class AgentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["FAKE_CHRONY_SCENARIO"] = "gps"
+        cls.srv, cls.mod = fakes.start_agent(0, TOKEN, FAKE_CHRONYC)
+        cls.url = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def test_fetch_clients_and_serverstats(self):
+        r = agent.fetch(self.url, TOKEN)
+        self.assertEqual(len(r["clients"]), 8)
+        self.assertGreater(r["serverstats"]["ntp_rx"], 0)
+
+    def test_wrong_token_is_refused(self):
+        with self.assertRaisesRegex(agent.AgentError, "wrong token"):
+            agent.fetch(self.url, "not-the-token-0123456789")
+
+    def test_not_an_agent(self):
+        # an unrelated HTTP server must be rejected clearly
+        import http.server
+        import threading
+        h = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+        threading.Thread(target=h.serve_forever, daemon=True).start()
+        try:
+            with self.assertRaises(agent.AgentError):
+                agent.fetch(f"http://127.0.0.1:{h.server_address[1]}", TOKEN)
+        finally:
+            h.shutdown()
+
+    def test_unreachable(self):
+        with self.assertRaisesRegex(agent.AgentError, "not reachable"):
+            agent.fetch("http://127.0.0.1:1", TOKEN, timeout=1)
+
+    def test_remote_chronyc_refuses_but_agent_gets_data(self):
+        # a remote chronyc (-h) is refused, exactly like the real chronyd; the local agent is not
+        import subprocess
+        p = subprocess.run([FAKE_CHRONYC, "-n", "-c", "-h", "10.0.0.1", "clients"], capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+
+    def test_address_rules(self):
+        m = self.mod
+        self.assertTrue(m.address_allowed("192.168.1.5", []))
+        self.assertTrue(m.address_allowed("127.0.0.1", []))
+        self.assertTrue(m.address_allowed("::ffff:10.1.2.3", []))
+        self.assertFalse(m.address_allowed("8.8.8.8", []))
+        nets = m.parse_allow("203.0.113.0/24, 192.168.1.20")
+        self.assertTrue(m.address_allowed("203.0.113.9", nets))
+        self.assertFalse(m.address_allowed("192.168.1.21", nets))
+
+    def test_refuses_to_start_without_a_strong_token(self):
+        with self.assertRaises(SystemExit):
+            self.mod.main(["--token", "short"])
+
+    def test_forbidden_address(self):
+        import ipaddress
+        h = self.mod.make_handler(TOKEN, FAKE_CHRONYC, [ipaddress.ip_network("203.0.113.0/24")], False)
+        from http.server import ThreadingHTTPServer
+        import threading
+        s2 = ThreadingHTTPServer(("127.0.0.1", 0), h)
+        threading.Thread(target=s2.serve_forever, daemon=True).start()
+        try:
+            with self.assertRaisesRegex(agent.AgentError, "not allowed"):
+                agent.fetch(f"http://127.0.0.1:{s2.server_address[1]}", TOKEN)
+        finally:
+            s2.shutdown()
+
+
+class ClientsStatus(unittest.TestCase):
+    def _monitor(self, view="full", rows=None, kind="chrony", age=1.0, ok=True):
+        import tempfile
+        from app.monitor import Monitor
+        cfg = Config(data_dir=tempfile.mkdtemp(), agent_url="http://x", agent_token=TOKEN, clients_view=view)
+        m = Monitor(cfg)
+        m._agent.update(ok=ok, error=None if ok else "boom", ts=time.time() - age,
+                        clients=rows if rows is not None else chrony.parse_clients(ClientsParsing.CSV))
+        return m
+
+    def test_counts_and_order(self):
+        c = self._monitor().clients_status("chrony")
+        self.assertEqual((c["total"], c["active"], c["requests"], c["dropped"]), (3, 2, 128, 1))
+        self.assertEqual([r["addr"] for r in c["rows"]], ["192.168.1.20", "2001:db8:1:2::5", "192.168.1.31"])
+
+    def test_masked_and_count_views(self):
+        self.assertEqual(self._monitor("masked").clients_status("chrony")["rows"][0]["addr"], "192.168.1.x")
+        c = self._monitor("count").clients_status("chrony")
+        self.assertEqual((c["rows"], c["total"]), ([], 3))
+
+    def test_only_offered_for_chrony_or_with_agent(self):
+        m = self._monitor()
+        m.cfg = Config(data_dir=m.cfg.data_dir)  # no agent configured
+        self.assertIsNone(m.clients_status("ntpd"))
+        self.assertIsNotNone(m.clients_status("chrony"))
+
+    def test_stale_or_failed_agent_is_reported(self):
+        c = self._monitor(age=500).clients_status("chrony")
+        self.assertFalse(c["ok"])
+        self.assertTrue(c["error"])
+        self.assertEqual(c["total"], 3)  # the last known list is still shown, flagged as old
+
+    def test_many_clients_are_capped(self):
+        rows = [{"addr": f"10.0.{i // 250}.{i % 250}", "ntp": 1, "ntp_drop": 0, "interval_s": 64.0,
+                 "interval_limited_s": None, "last_s": float(i), "cmd": 0, "cmd_drop": 0, "cmd_last_s": None}
+                for i in range(1000)]
+        c = self._monitor(rows=rows).clients_status("chrony")
+        self.assertEqual((len(c["rows"]), c["total"], c["truncated"]), (300, 1000, True))
 
 
 class Ntpd(unittest.TestCase):

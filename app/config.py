@@ -71,14 +71,27 @@ class Config:
     ntp_port: int = 123
     ntp_interval: float = 5.0
     ntp_timeout: float = 1.5
+    # optional agent on the chrony server: client list and request counters
+    agent_url: str = ""
+    agent_token: str = ""
+    agent_interval: float = 15.0
+    clients_view: str = "full"   # full | masked | count
     # public servers used as an independent cross-check
     reference_servers: Tuple[str, ...] = DEFAULT_REFERENCES
     reference_interval: float = 64.0
     # web server
     listen_host: str = "0.0.0.0"
     listen_port: int = 8080
-    basic_auth_user: str = ""
+    basic_auth_user: str = ""   # older option: the browser's own password pop-up
     basic_auth_pass: str = ""
+    auth_user: str = ""         # login page with a session cookie
+    auth_password: str = ""
+    auth_password_hash: str = ""
+    auth_secret: str = ""       # optional: signs the session cookie; default is a random key kept in /data
+    auth_session_hours: float = 12.0
+    auth_cookie_secure: str = "auto"   # auto | true | false
+    login_preview: str = "full"   # sign-in page extras: full (globe, satellites, clock) | clock | off
+    trust_proxy: bool = False   # believe X-Forwarded-For / X-Forwarded-Proto from a reverse proxy
     # history
     data_dir: str = "/data"
     history_days: int = 7
@@ -88,10 +101,18 @@ class Config:
     hide_position: bool = False
     # map
     map_tile_url: str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    map_tile_url_dark: str = ""   # optional: a real dark tile set; empty = darken the normal tiles
     map_attribution: str = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     debug: bool = False
 
     # kept so older code and tests that use the previous names keep working
+    @property
+    def auth_mode(self) -> str:
+        """login if any AUTH_* credential is set (an incomplete one is an error, never 'open'), else basic or none."""
+        if self.auth_user or self.auth_password or self.auth_password_hash:
+            return "login"
+        return "basic" if self.basic_auth_user else "none"
+
     @property
     def chrony_host(self) -> str:
         return self.server_host
@@ -122,18 +143,31 @@ class Config:
             ntp_port=_int("NTP_PORT", 123),
             ntp_interval=max(1.0, _float("NTP_INTERVAL", 5.0)),
             ntp_timeout=max(0.2, _float("NTP_TIMEOUT", 1.5)),
+            agent_url=_str("AGENT_URL"),
+            agent_token=_str("AGENT_TOKEN"),
+            agent_interval=max(5.0, _float("AGENT_INTERVAL", 15.0)),
+            clients_view=_choice("CLIENTS_VIEW", "full", ("full", "masked", "count")),
             reference_servers=refs,
             reference_interval=max(32.0, _float("REFERENCE_INTERVAL", 64.0)),
             listen_host=_str("LISTEN_HOST", "0.0.0.0"),
             listen_port=_int("PORT", 8080),
             basic_auth_user=_str("BASIC_AUTH_USER"),
             basic_auth_pass=_str("BASIC_AUTH_PASS"),
+            auth_user=_str("AUTH_USER"),
+            auth_password=_str("AUTH_PASSWORD"),
+            auth_password_hash=_str("AUTH_PASSWORD_HASH"),
+            auth_secret=_str("AUTH_SECRET"),
+            auth_session_hours=min(24.0 * 90, max(0.1, _float("AUTH_SESSION_HOURS", 12.0))),
+            auth_cookie_secure=_choice("AUTH_COOKIE_SECURE", "auto", ("auto", "true", "false")),
+            trust_proxy=_bool("TRUST_PROXY", False),
+            login_preview=_choice("LOGIN_PREVIEW", "full", ("full", "clock", "off")),
             data_dir=_str("DATA_DIR", "/data"),
             history_days=max(1, _int("HISTORY_DAYS", 7)),
             sample_interval=max(2.0, _float("SAMPLE_INTERVAL", 10.0)),
             coord_decimals=min(6, max(0, _int("COORD_DECIMALS", 2))),
             hide_position=_bool("HIDE_POSITION", False),
             map_tile_url=_str("MAP_TILE_URL", cls.map_tile_url),
+            map_tile_url_dark=_str("MAP_TILE_URL_DARK", ""),
             map_attribution=_str("MAP_ATTRIBUTION", cls.map_attribution),
             debug=_bool("DEBUG", False),
         )

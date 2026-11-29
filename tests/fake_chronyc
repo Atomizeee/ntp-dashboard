@@ -9,10 +9,26 @@ import sys
 import time
 
 scenario = os.environ.get("FAKE_CHRONY_SCENARIO", "gps")
-cmd = [a for a in sys.argv[1:] if a in ("tracking", "sources", "sourcestats", "serverstats")]
+cmd = [a for a in sys.argv[1:] if a in ("tracking", "sources", "sourcestats", "serverstats", "clients")]
 cmd = cmd[0] if cmd else ""
 t = time.time()
 j = lambda scale, ph=0: math.sin(t / 9 + ph) * scale
+
+if cmd in ("clients", "serverstats") and "-h" in sys.argv:
+    # like the real chronyd: these commands are refused over the network
+    print("501 Not authorised", file=sys.stderr)
+    sys.exit(1)
+
+if cmd == "clients":
+    # address, NTP packets, dropped, interval (log2 s), limited interval, last (s), command packets x4
+    base = (int(t) % 86400) // 7
+    rows = [("192.168.10.21", 40210 + base, 0, 6, 6, 18), ("192.168.10.22", 39990 + base, 0, 6, 6, 41),
+            ("192.168.10.30", 12044 + base // 4, 3, 8, 8, 160), ("192.168.10.41", 880 + base // 40, 0, 10, 10, 622),
+            ("10.20.0.7", 6502 + base // 8, 120, 4, 6, 5), ("2001:db8:10::5", 310 + base // 60, 0, 9, 9, 380),
+            ("192.168.10.77", 12, 0, 127, 127, 86400), ("192.168.10.90", 4, 0, 127, 127, 259200)]
+    for a, n, d, i, il, last in rows:
+        print(f"{a},{n},{d},{i},{il},{last},0,0,127,4294967295")
+    sys.exit(0)
 
 if scenario == "network":
     if cmd == "tracking":
@@ -30,6 +46,8 @@ if scenario == "network":
         print("ntp1.example.net,20,9,1390,-0.041,0.412,0.001034000,0.000912000")
         print("ntp2.example.net,23,12,1500,-0.022,0.280,-0.000380000,0.000602000")
         print("ntp3.example.net,19,8,1310,-0.050,0.533,0.006820000,0.002900000")
+    elif cmd == "serverstats":
+        print(f"{int(t * 1.4)},{int(t) // 900},0,0,0,0,0,0,0,0,0")
     else:
         print("501 Not authorised", file=sys.stderr)
         sys.exit(1)

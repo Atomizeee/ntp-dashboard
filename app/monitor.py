@@ -10,6 +10,8 @@ import time
 from typing import Dict, List, Optional
 
 from . import __version__
+from . import agent as agent_mod
+from .chrony import mask_address
 from .backends import BACKEND_ERRORS, FETCHERS, probe_tracking
 from .gpsd import GpsdClient
 from .ntpprobe import NtpProber, split_hostport
@@ -23,13 +25,22 @@ METRICS = (
     "root.dispersion", "freq.ppm", "freq.skew", "ref.stratum", "ntp.rate", "ntp.drop_rate",
     "gps.seen", "gps.used", "gps.hdop", "gps.fix",
     "probe.rtt", "probe.jitter", "probe.offset", "probe.loss", "sources.usable",
+    "clients.total", "clients.active",
 )
+ACTIVE_CLIENT_S = 600  # a client that sent a packet in the last 10 minutes counts as active
+MAX_CLIENT_ROWS = 300
 REF_PREFIX = "ref.diff."
+
+
+def is_local_clock(s: dict) -> bool:
+    """ntpd's undisciplined 'local clock' fallback (127.127.1.x). It is not a real reference clock."""
+    name = (s.get("name") or "").upper()
+    return name.startswith(("LOCL", "LOCAL")) or "(127.127.1." in name
 
 
 def find_refclock(sources: List[dict]) -> Optional[dict]:
     """The reference clock (GPS, PPS, ...) to report on: the selected one, else a PPS, else any."""
-    refs = [s for s in sources if s["mode"] == "#"]
+    refs = [s for s in sources if s["mode"] == "#" and not is_local_clock(s)]
     for s in refs:
         if s["state"] == "*":
             return s
@@ -98,7 +109,7 @@ def assess(srv: dict, gps: Optional[dict], probe: dict, refs: Optional[List[dict
     local_ref = bool(tr and tr.get("local_clock"))
     selected = next((s for s in srcs if s["state"] == "*"), None)
     if selected:
-        refclock_selected = selected["mode"] == "#"
+        refclock_selected = selected["mode"] == "#" and not is_local_clock(selected)
     else:
         refclock_selected = bool(tr and tr["stratum"] == 1 and not local_ref)
 
@@ -220,7 +231,9 @@ def assess(srv: dict, gps: Optional[dict], probe: dict, refs: Optional[List[dict
     elif local_ref:
         code, level, title = "free_running", "warn", "Free-running on its local clock"
     elif refclock_selected:
-        if gps_expected and fix < 2:
+        if gps_expected and not gps["connected"]:
+            code, level, title = "gps_holdover", "warn", "Reference clock selected, but gpsd is unreachable"
+        elif gps_expected and fix < 2:
             code, level, title = "gps_holdover", "warn", "Reference clock selected, but GPS fix is missing"
         else:
             code, level = "gps_locked", "ok"
@@ -251,6 +264,10 @@ class Monitor:
                            "tracking": None, "sources": [], "serverstats": None,
                            "ntp_rate": None, "drop_rate": None}
         self._prev_ss = None
+        # optional agent on the server: client list and request counters
+        self._agent: dict = {"ok": False, "error": None, "ts": None, "clients": None,
+                             "serverstats": None, "ntp_rate": None, "drop_rate": None}
+        self._prev_agent_ss = None
         self._prev: Dict[str, object] = {}
         self._probe_state = None
         self._gps_seen = False
@@ -269,6 +286,10 @@ class Monitor:
         for r in self.refs:
             r.start()
         threading.Thread(target=self._server_loop, name="server", daemon=True).start()
+        if self.cfg.agent_url and self.cfg.agent_token:
+            threading.Thread(target=self._agent_loop, name="agent", daemon=True).start()
+        elif self.cfg.agent_url:
+            log.warning("AGENT_URL is set but AGENT_TOKEN is empty: the client list is disabled")
         threading.Thread(target=self._record_loop, name="record", daemon=True).start()
 
     def stop(self) -> None:
@@ -312,6 +333,62 @@ class Monitor:
                          "tracking": snap["tracking"], "sources": snap["sources"],
                          "serverstats": ss, "ntp_rate": ntp_rate, "drop_rate": drop_rate}
 
+    def poll_agent(self) -> None:
+        now = time.time()
+        try:
+            res = agent_mod.fetch(self.cfg.agent_url, self.cfg.agent_token)
+        except agent_mod.AgentError as e:
+            with self._lock:
+                self._agent.update(ok=False, error=str(e), ts=self._agent["ts"] or None, failed_at=now)
+            return
+        ss = res["serverstats"]
+        ntp_rate = drop_rate = None
+        if ss and self._prev_agent_ss:
+            pts, prev = self._prev_agent_ss
+            dt = now - pts
+            if dt > 0 and ss.get("ntp_rx", 0) >= prev.get("ntp_rx", 0):
+                ntp_rate = (ss["ntp_rx"] - prev["ntp_rx"]) / dt
+                drop_rate = (ss.get("ntp_dropped", 0) - prev.get("ntp_dropped", 0)) / dt
+        self._prev_agent_ss = (now, ss) if ss else None
+        with self._lock:
+            self._agent = {"ok": res["clients"] is not None, "error": res["errors"].get("clients"), "ts": now,
+                           "clients": res["clients"], "serverstats": ss,
+                           "ntp_rate": ntp_rate, "drop_rate": drop_rate}
+
+    def _agent_loop(self) -> None:
+        while not self._stop_evt.is_set():
+            try:
+                self.poll_agent()
+            except Exception:
+                log.exception("agent poll failed")
+            self._stop_evt.wait(self.cfg.agent_interval)
+
+    def clients_status(self, mode: str) -> Optional[dict]:
+        """The 'NTP clients' card. Only offered for chrony servers (or when an agent is configured)."""
+        cfg = self.cfg
+        if mode != "chrony" and not cfg.agent_url:
+            return None
+        with self._lock:
+            ag = dict(self._agent)
+        out = {"configured": bool(cfg.agent_url and cfg.agent_token), "ok": False, "error": ag.get("error"),
+               "age_s": time.time() - ag["ts"] if ag.get("ts") else None, "view": cfg.clients_view,
+               "total": None, "active": None, "requests": None, "dropped": None,
+               "rows": [], "truncated": False, "active_window_s": ACTIVE_CLIENT_S}
+        rows = ag.get("clients")
+        if rows is None:
+            return out
+        out["ok"] = ag["ok"] and out["age_s"] is not None and out["age_s"] < cfg.agent_interval * 4 + 10
+        if not out["ok"] and not out["error"]:
+            out["error"] = "agent data is out of date"
+        out.update(total=len(rows), requests=sum(r["ntp"] for r in rows), dropped=sum(r["ntp_drop"] for r in rows),
+                   active=sum(1 for r in rows if r["last_s"] is not None and r["last_s"] <= ACTIVE_CLIENT_S))
+        if cfg.clients_view != "count":
+            ordered = sorted(rows, key=lambda r: (r["last_s"] is None, r["last_s"] or 0))
+            out["truncated"] = len(ordered) > MAX_CLIENT_ROWS
+            out["rows"] = [dict(r, addr=mask_address(r["addr"]) if cfg.clients_view == "masked" else r["addr"])
+                           for r in ordered[:MAX_CLIENT_ROWS]]
+        return out
+
     def _server_loop(self) -> None:
         while not self._stop_evt.is_set():
             try:
@@ -338,7 +415,7 @@ class Monitor:
             self._gps_seen = True
         if self.cfg.gpsd_mode == "true":
             return True
-        return self._gps_seen or any(s["mode"] == "#" for s in sources)
+        return self._gps_seen or find_refclock(sources) is not None
 
     def _references(self, server_off: Optional[float]) -> List[dict]:
         out = []
@@ -413,22 +490,59 @@ class Monitor:
                 "pps_stddev_s": ref["std_dev_s"] if ref else None,
             }
 
-        ss = srv.get("serverstats")
+        ss, ntp_rate, drop_rate = srv.get("serverstats"), srv.get("ntp_rate"), srv.get("drop_rate")
+        if not ss:
+            with self._lock:
+                ag = dict(self._agent)
+            if ag.get("serverstats") and ag.get("ts") and now - ag["ts"] < self.cfg.agent_interval * 4 + 10:
+                ss, ntp_rate, drop_rate = ag["serverstats"], ag["ntp_rate"], ag["drop_rate"]
         mode = srv["kind"] or "probe"
+        clients = self.clients_status(mode)
         return {
             "version": __version__, "now_ms": now * 1000.0,
             "banner": {k: a[k] for k in ("level", "code", "title", "attention")},
             "checks": a["checks"],
             "capabilities": {"mode": mode, "details": bool(srv["kind"]), "gps": gps_out is not None,
-                             "sources": bool(sources), "serverstats": bool(ss),
+                             "sources": bool(sources), "serverstats": bool(ss), "clients": clients is not None,
                              "references": bool(refs), "server_type": self.cfg.server_type},
             "server": {"kind": srv["kind"], "ok": bool(srv["ok"]), "error": srv["error"],
                        "age_s": now - srv["ts"] if srv.get("ts") else None, "sources": sources,
                        "usable_sources": a["usable_sources"],
-                       "serverstats": dict(ss, ntp_rate=srv.get("ntp_rate"), drop_rate=srv.get("drop_rate")) if ss else None},
+                       "serverstats": dict(ss, ntp_rate=ntp_rate, drop_rate=drop_rate) if ss else None},
+            "clients": clients,
             "accuracy": accuracy, "gps": gps_out, "probe": probe, "references": refs,
             "events": self.store.events(30),
         }
+
+    def public_view(self) -> dict:
+        """What the sign-in page may show anyone: sync quality and the satellites. No addresses or
+        source names, and the position is rounded to whole degrees (about 100 km)."""
+        now = time.monotonic()
+        with self._lock:
+            hit = getattr(self, "_pub", None)
+            if hit and now - hit[0] < 2.0:
+                return hit[1]
+        st = self.status()
+        acc, gps = st["accuracy"], st["gps"]
+        out = {"server_name": self.cfg.server_name, "version": __version__,
+               "banner": {"level": st["banner"]["level"], "title": st["banner"]["title"]},
+               "sync": {"stratum": acc["stratum"], "offset_s": acc["last_offset_s"], "max_error_s": acc["max_error_s"]} if acc else None,
+               "sky": None}
+        if (self.cfg.login_preview == "full" and gps and gps["connected"] and not self.cfg.hide_position
+                and gps["lat"] is not None and gps["lon"] is not None):
+            lat, lon = float(round(gps["lat"])), float(round(gps["lon"]))
+            sats = []
+            for s in gps["satellites"]:
+                if s["az"] is None or s["el"] is None or not s["alt_km"]:
+                    continue
+                # placed as seen from the rounded point, so the exact location cannot be worked back out
+                sl, so = sub_satellite_point(lat, lon, s["az"], s["el"], s["alt_km"])
+                sats.append({"id": s["id"], "gnss": s["gnss"], "used": s["used"],
+                             "lat": round(sl, 1), "lon": round(so, 1), "alt_km": s["alt_km"]})
+            out["sky"] = {"lat": lat, "lon": lon, "used": gps["sats_used"], "seen": gps["sats_seen"], "sats": sats}
+        with self._lock:
+            self._pub = (now, out)
+        return out
 
     def time_info(self) -> dict:
         now_ns = time.time_ns()
@@ -439,6 +553,10 @@ class Monitor:
                 "offset_ms": off * 1e3 if off is not None else None,
                 "source": "probe" if off is not None else "host",
                 "probe_rtt_ms": s["rtt_s"] * 1e3 if s["rtt_s"] is not None else None}
+
+    def time_info_public(self) -> dict:
+        t = self.time_info()
+        return {"ntp_ms": t["ntp_ms"], "rtt_ms": t["probe_rtt_ms"]}
 
     # ---- history recording and events
     def _metrics(self, st: dict) -> Dict[str, Optional[float]]:
@@ -453,6 +571,9 @@ class Monitor:
         ss = st["server"]["serverstats"]
         if ss:
             m["ntp.rate"], m["ntp.drop_rate"] = ss.get("ntp_rate"), ss.get("drop_rate")
+        cl = st.get("clients")
+        if cl and cl["ok"]:
+            m["clients.total"], m["clients.active"] = cl["total"], cl["active"]
         if st["server"]["sources"]:
             m["sources.usable"] = st["server"]["usable_sources"]
         if gps and gps["connected"]:

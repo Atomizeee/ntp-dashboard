@@ -111,6 +111,55 @@ def parse_serverstats(text: str) -> dict:
     return out
 
 
+def _interval(x: str) -> Optional[float]:
+    """chronyc prints intervals as a power of two in seconds; 127 means 'not known yet'."""
+    try:
+        v = int(float(x))
+    except (TypeError, ValueError):
+        return None
+    return None if v >= 127 or v <= -128 else 2.0 ** v
+
+
+def _age(x: str) -> Optional[float]:
+    """Seconds since the last packet; chronyc uses -1 / 4294967295 for 'never'."""
+    v = _f(x)
+    return None if v is None or v < 0 or v >= 4294967295 else v
+
+
+def _count(x: str) -> int:
+    try:
+        return max(0, int(float(x)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def parse_clients(text: str) -> List[dict]:
+    """`chronyc -n -c clients`: address, NTP packets, dropped, interval, limited interval, last,
+    then the same four numbers for command packets."""
+    out = []
+    for f in _lines(text):
+        if len(f) < 6 or not f[0].strip():
+            continue
+        f = [x.strip() for x in f] + [""] * (10 - len(f))
+        out.append({
+            "addr": f[0], "ntp": _count(f[1]), "ntp_drop": _count(f[2]),
+            "interval_s": _interval(f[3]), "interval_limited_s": _interval(f[4]), "last_s": _age(f[5]),
+            "cmd": _count(f[6]), "cmd_drop": _count(f[7]), "cmd_last_s": _age(f[9]),
+        })
+    return out
+
+
+def mask_address(addr: str, view: str = "masked") -> str:
+    """Hide the host part of a client address: 192.168.1.57 -> 192.168.1.x, IPv6 keeps the first 3 groups."""
+    if ":" in addr:
+        groups = addr.split(":")
+        return ":".join(groups[:3]) + "::x" if len(groups) > 3 else addr
+    parts = addr.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return ".".join(parts[:3]) + ".x"
+    return "hidden"
+
+
 def merge_sources(sources: List[dict], stats: List[dict]) -> List[dict]:
     by_name = {s["name"]: s for s in stats}
     merged = []

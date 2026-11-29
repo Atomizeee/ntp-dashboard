@@ -132,3 +132,17 @@ def start_ntp(port, offset_ns=200_000, delay_s=0.0002, stratum=1, refid=b"PPS\0"
 
     threading.Thread(target=loop, daemon=True).start()
     return sock
+
+
+def start_agent(port, token, chronyc):
+    """Run the real agent (agent/chrony-agent.py) in a thread, against a fake chronyc."""
+    import importlib.util
+    import os
+    from http.server import ThreadingHTTPServer
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "chrony-agent.py")
+    spec = importlib.util.spec_from_file_location("chrony_agent", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), mod.make_handler(token, chronyc, [], False))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, mod

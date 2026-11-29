@@ -50,6 +50,9 @@ class GpsdClient(threading.Thread):
             except OSError as e:
                 msg = "no data from gpsd for 20 s" if isinstance(e, socket.timeout) else (str(e) or e.__class__.__name__)
                 self._set(connected=False, error=msg)
+            except Exception:  # a surprising message must never end the thread for good
+                log.exception("gpsd client error")
+                self._set(connected=False, error="unexpected data from gpsd")
             self._stop_evt.wait(backoff)
             backoff = min(backoff * 2, 15.0)
 
@@ -57,6 +60,8 @@ class GpsdClient(threading.Thread):
         try:
             msg = json.loads(raw)
         except ValueError:
+            return
+        if not isinstance(msg, dict):
             return
         cls = msg.get("class")
         now = time.time()
@@ -82,8 +87,11 @@ class GpsdClient(threading.Thread):
                     s["nsat"], s["usat"] = msg.get("nSat"), msg.get("uSat")
                     s["sky_ts"] = now
             elif cls == "PPS":
-                off = ((msg.get("clock_sec", 0) - msg.get("real_sec", 0))
-                       + (msg.get("clock_nsec", 0) - msg.get("real_nsec", 0)) / 1e9)
+                try:
+                    off = ((msg.get("clock_sec", 0) - msg.get("real_sec", 0))
+                           + (msg.get("clock_nsec", 0) - msg.get("real_nsec", 0)) / 1e9)
+                except TypeError:
+                    return
                 s["pps"] = {"device": msg.get("device"), "offset_s": off,
                             "precision": msg.get("precision"), "q_err_ps": msg.get("qErr")}
                 s["pps_ts"] = now
@@ -96,4 +104,6 @@ class GpsdClient(threading.Thread):
         s["sky_age_s"] = now - s["sky_ts"] if s["sky_ts"] else None
         s["pps_age_s"] = now - s["pps_ts"] if s["pps_ts"] else None
         s["devices"] = list(s["devices"].values())
+        if s["sky_age_s"] is not None and s["sky_age_s"] > 60:
+            s["sats"] = []  # old satellite data would be drawn as if it were current
         return s

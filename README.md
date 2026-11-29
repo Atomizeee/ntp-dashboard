@@ -6,7 +6,7 @@ It answers the questions that matter: *Is my time server healthy? How accurate i
 
 ![GPS and PPS server](docs/screenshot-gps.png)
 
-<sub>Screenshot with demo data. A GPS/PPS server shows the satellite map and sky view; servers without GPS simply don't get those panels. [Network-only view](docs/screenshot-network.png).</sub>
+<sub>Screenshot with demo data (sign-in page: [docs/screenshot-login.png](docs/screenshot-login.png)). A GPS/PPS server shows the satellite map and sky view; servers without GPS simply don't get those panels. [Network-only view](docs/screenshot-network.png).</sub>
 
 ## Features
 
@@ -18,7 +18,9 @@ It answers the questions that matter: *Is my time server healthy? How accurate i
 - **Public server cross-check**: compares your server against independent servers (Cloudflare and Google by default, configurable) to catch a server that is confidently wrong.
 - **Upstream health**: counts reachable upstream servers and warns when you have too few to detect a bad one.
 - **GPS panels (optional)**: satellite map, sky plot, signal strength, fix quality, HDOP and PPS offset, shown only when gpsd is available.
-- **History** from 1 hour to 7 days, a time-source table, NTP request rate (chrony, local only) and an event log.
+- **Clients (chrony)**: which machines use your server, when they last asked, how often, and request counters, through a small optional agent. Addresses can be masked or hidden.
+- **Sign-in (optional)**: a login page with a live globe, the satellites in view and the server time to the millisecond, signed session cookie, sign-out and brute-force slowdown. See [Authentication](docs/authentication.md).
+- **History** from 1 hour to 7 days, a time-source table, NTP request rate and an event log.
 - **Small and private**: one container, Python standard library only, no database server, no telemetry. Data stays in a local SQLite file.
 
 ## What you get with each kind of server
@@ -43,7 +45,7 @@ Create a folder with two files.
 ```yaml
 services:
   ntp-dashboard:
-    image: <dockerhub-user>/ntp-dashboard:latest   # or ghcr.io/<you>/ntp-dashboard:latest
+    image: atomizeee/ntp-dashboard:latest   # or ghcr.io/Atomizeee/ntp-dashboard:latest
     container_name: ntp-dashboard
     restart: unless-stopped
     init: true
@@ -84,7 +86,7 @@ Running on the same machine as the NTP server? Replace the `ports:` block with `
 You need Docker with the Compose plugin on any machine that can reach the NTP server.
 
 ```bash
-git clone https://github.com/<you>/ntp-dashboard.git
+git clone https://github.com/Atomizeee/ntp-dashboard.git
 cd ntp-dashboard
 cp .env.example .env          # set SERVER_HOST to your NTP server's IP or name
 docker compose up -d --build
@@ -110,6 +112,8 @@ Pick the guide for your setup. Each takes a few minutes.
 | [chrony (Linux, Proxmox, Raspberry Pi)](docs/chrony.md) | Remote monitoring, firewall |
 | [pfSense and OPNsense (ntpd)](docs/pfsense.md) | Allowing status queries |
 | [GPS and PPS with gpsd](docs/gps.md) | Listening on the LAN, receiver setup notes |
+| [Client list](docs/clients.md) | See which clients use a chrony server (optional agent) |
+| [Authentication and reverse proxy](docs/authentication.md) | Sign-in page, password hash, TLS proxy |
 | [Basic mode and public servers](docs/basic-mode.md) | When you can't change the server |
 | [Gitea and GitHub](docs/gitea.md) | CI on a self-hosted Gitea runner, moving to GitHub |
 
@@ -129,13 +133,20 @@ Settings are environment variables, normally set in `.env`. See [`.env.example`]
 | `GPSD_HOST` / `GPSD_PORT` | `SERVER_HOST` / `2947` | gpsd connection |
 | `REFERENCE_SERVERS` | `time.cloudflare.com,time.google.com` | Public servers for the cross-check. Empty turns it off. `host:port` is accepted |
 | `REFERENCE_INTERVAL` | `64` | Seconds between public checks (minimum 32) |
+| `AGENT_URL` / `AGENT_TOKEN` | off | The chrony agent that provides the client list ([guide](docs/clients.md)) |
+| `AGENT_INTERVAL` | `15` | Seconds between agent requests (minimum 5) |
+| `CLIENTS_VIEW` | `full` | `full`, `masked` (hide the host part of addresses) or `count` (no addresses) |
 | `HOST_PORT` | `8080` | Published port (`docker-compose.yml`) |
-| `BASIC_AUTH_USER` / `BASIC_AUTH_PASS` | off | Password-protect the page |
+| `AUTH_USER` + `AUTH_PASSWORD_HASH` (or `AUTH_PASSWORD`) | off | Sign-in page with a session cookie. Make a hash with `python -m app.passwd`. See [docs/authentication.md](docs/authentication.md) |
+| `LOGIN_PREVIEW` | `full` | Sign-in page extras: `full` globe, satellites and clock; `clock`; `off` |
+| `TRUST_PROXY` | `false` | Behind a reverse proxy: trust `X-Forwarded-For` / `-Proto` |
+| `BASIC_AUTH_USER` / `BASIC_AUTH_PASS` | off | Older option: the browser's password pop-up |
 | `COORD_DECIMALS` | `2` | Rounding of the antenna position (2 is about 1 km, 6 is exact) |
 | `HIDE_POSITION` | `false` | Never send the position to the browser |
 | `HISTORY_DAYS` | `7` | History retention (SQLite in the `/data` volume) |
 | `SAMPLE_INTERVAL` | `10` | Seconds between stored history samples |
 | `MAP_TILE_URL` | OpenStreetMap | Any XYZ tile URL |
+| `MAP_TILE_URL_DARK` | empty | Optional dark tile set. When empty, the normal tiles are darkened in dark mode |
 
 Upgrading from an earlier version? `CHRONY_HOST` and `CHRONY_INTERVAL` still work as aliases for `SERVER_HOST` and `POLL_INTERVAL`.
 
@@ -151,7 +162,8 @@ Upgrading from an earlier version? `CHRONY_HOST` and `CHRONY_INTERVAL` still wor
 
 ## Security and privacy
 
-- The page is plain HTTP. If you expose it beyond your LAN, put it behind a reverse proxy with TLS and set `BASIC_AUTH_*`.
+- The page is plain HTTP. If you expose it beyond your LAN, put it behind a reverse proxy with TLS and set `AUTH_USER` / `AUTH_PASSWORD_HASH`.
+- With `AUTH_USER` set, everything except the sign-in page needs a session. That page is public and shows time, satellites and a position rounded to whole degrees (`LOGIN_PREVIEW=clock` or `off` shows less). Behind a proxy set `TRUST_PROXY=true`.
 - The container runs as an unprivileged user with a read-only filesystem and no capabilities.
 - Monitoring access is read-only. Open UDP 323 (chrony) or allow NTP status queries (ntpd) **only to the dashboard host**.
 - gpsd has no authentication. Allow TCP 2947 only from the dashboard host.
@@ -163,7 +175,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Known limits
 
-- **"NTP clients served" is only available for chrony when the dashboard runs on the same machine.** chrony answers `serverstats` to local programs only (`501 Not authorised` over the network). This does not mean nobody uses your server. ntpd and basic mode don't provide it.
+- **The client list and "NTP clients served" need the [agent](docs/clients.md) on the chrony server.** chrony answers `clients` and `serverstats` to local programs only (`501 Not authorised` over the network). Without the agent these panels stay empty, which does not mean nobody uses your server. ntpd and basic mode don't provide them yet.
 - The ntpd reader has been tested against a simulated server and the NTP specification, not against every ntpd build. If something looks off, open `/api/raw` and attach it to an issue.
 - Source names are shown as IP addresses to avoid slow reverse DNS.
 - The dashboard monitors one server per instance. Run several instances for several servers.
@@ -175,6 +187,7 @@ Run `docker compose run --rm ntp-dashboard python -m app.selftest` first. Open `
 | Symptom | Likely cause |
 |---|---|
 | Basic view only, although the server runs chrony | `bindcmdaddress` / `cmdallow` missing, or UDP 323 blocked ([guide](docs/chrony.md)) |
+| Client list empty or "agent" errors | See the [client list guide](docs/clients.md#troubleshooting) |
 | Basic view only, although the server runs ntpd | `restrict ... noquery` blocks status queries ([guide](docs/pfsense.md)) |
 | "NTP service" check fails | UDP 123 blocked, or the server has no `allow` rule for the dashboard host |
 | GPS panels missing | gpsd not listening on the LAN, TCP 2947 blocked, or `GPSD_ENABLED=false` ([guide](docs/gps.md)) |
@@ -193,7 +206,7 @@ No third-party Python packages are used. The frontend is plain JavaScript with L
 
 ## Roadmap
 
-3D globe with real orbits, several servers on one page, NTS statistics, alerts by email or webhook.
+Sign-in with OpenID Connect (Authentik, Google) and TOTP, several servers on one page, NTS statistics, alerts by email or webhook.
 
 ## License
 

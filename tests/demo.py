@@ -44,6 +44,12 @@ def main():
     else:
         env.update(SERVER_NAME="Some NTP server", SERVER_TYPE="probe", GPSD_PORT="1")
         fakes.start_ntp(12123, offset_ns=-2_100_000, stratum=2, refid=bytes([203, 0, 113, 4]))
+    # chrony servers can also show their clients, through the agent. DEMO_AGENT=off or bad shows the other states.
+    mode = os.environ.get("DEMO_AGENT", "on")
+    if scenario in ("gps", "network") and mode != "off":
+        fakes.start_agent(12124, "demo-token-0123456789", env["CHRONYC_BIN"])
+        env.update(AGENT_URL="http://127.0.0.1:12124", AGENT_INTERVAL="5",
+                   AGENT_TOKEN="demo-token-0123456789" if mode == "on" else "a-wrong-token-0123456789")
     os.environ.update(env)
     from app.__main__ import main as run
     print(f"Demo '{scenario}' running at http://127.0.0.1:{port}  (fake data, Ctrl+C to stop)", file=sys.stderr)

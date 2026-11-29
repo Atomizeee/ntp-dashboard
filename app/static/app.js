@@ -37,17 +37,23 @@ const kpi = (label, value, sub) => `<dt>${esc(label)}${sub ? `<small>${esc(sub)}
   const modes = ["auto", "light", "dark"];
   let m = "auto";
   try { m = localStorage.getItem("theme") || "auto"; } catch (e) {}
-  const apply = () => { document.documentElement.dataset.theme = m; $("theme-btn").textContent = "Theme: " + m; };
-  $("theme-btn").onclick = () => { m = modes[(modes.indexOf(m) + 1) % 3]; try { localStorage.setItem("theme", m); } catch (e) {} apply(); setTimeout(redrawAll, 50); };
+  const apply = () => { document.documentElement.dataset.theme = m; $("theme-btn").textContent = "Theme: " + m; document.dispatchEvent(new Event("themechange")); };
+  $("theme-btn").onclick = () => { m = modes[(modes.indexOf(m) + 1) % 3]; try { localStorage.setItem("theme", m); } catch (e) {} apply(); };
+  // "auto" follows the operating system, also while the page is open
+  try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (m === "auto") apply(); }); } catch (e) {}
   apply();
 })();
 
 /* ---------- charts (canvas, no libraries) ---------- */
 function niceTicks(lo, hi, n = 4) {
+  if (!isFinite(lo) || !isFinite(hi)) return [];
   if (lo === hi) { lo -= 1; hi += 1; }
   const step0 = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0);
-  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) out.push(v);
+  if (!(step > 0)) return [];
+  // The tolerance is relative to the step: an absolute one never ends for ranges of a few nanoseconds.
+  const out = [], eps = step * 1e-9;
+  for (let v = Math.ceil(lo / step) * step, i = 0; v <= hi + eps && i < 12; v += step, i++) out.push(v);
   return out;
 }
 function drawChart(canvas, cfg, hoverX) {
@@ -70,7 +76,7 @@ function drawChart(canvas, cfg, hoverX) {
   g.font = "10.5px " + css("--mono"); g.textBaseline = "middle";
   if (!compact) {
     g.strokeStyle = css("--grid"); g.fillStyle = css("--muted"); g.lineWidth = 1; g.textAlign = "right";
-    for (const v of niceTicks(lo, hi)) { const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); const sv = v * scale; g.fillText((Math.abs(sv) >= 100 ? sv.toFixed(0) : Math.abs(sv) >= 10 ? sv.toFixed(1) : sv.toFixed(2)) + (v === niceTicks(lo, hi)[0] ? "" : ""), L - 5, y); }
+    for (const v of niceTicks(lo, hi)) { const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); const sv = v * scale; g.fillText(Math.abs(sv) >= 100 ? sv.toFixed(0) : Math.abs(sv) >= 10 ? sv.toFixed(1) : sv.toFixed(2), L - 5, y); }
     g.textAlign = "center"; g.textBaseline = "top";
     for (let i = 0; i <= 3; i++) { const t = t0 + ((t1 - t0) * i) / 3, d = new Date(t * 1000); g.fillText((t1 - t0 > 86400 ? `${d.getMonth() + 1}/${d.getDate()} ` : "") + `${p2(d.getHours())}:${p2(d.getMinutes())}`, Math.min(W - 18, Math.max(L + 12, X(t))), H - B + 4); }
     if (unit) { g.textAlign = "left"; g.textBaseline = "top"; g.fillText(unit, 2, H - B + 4); }
@@ -119,6 +125,7 @@ const CHARTS = [
   { id: "sats", title: "Satellites", unit: "", series: [["gps.seen", "Seen", "--s2"], ["gps.used", "Used", "--s1"]] },
   { id: "hdop", title: "HDOP (lower is better)", series: [["gps.hdop", "HDOP", "--s1"]] },
   { id: "freq", title: "Clock frequency error", unit: "ppm", series: [["freq.ppm", "Frequency", "--s1"]] },
+  { id: "clients", title: "NTP clients", unit: "", series: [["clients.total", "Seen", "--s2"], ["clients.active", "Active in the last 10 min", "--s1"]] },
   { id: "load", title: "NTP requests per second", unit: "pkt/s", series: [["ntp.rate", "Received", "--s1"], ["ntp.drop_rate", "Dropped", "--s2"]] },
 ];
 const BAND_METRICS = new Set(["offset.last", "probe.rtt"]);
@@ -207,13 +214,22 @@ function drawSky(sats) {
 }
 
 /* ---------- map ---------- */
-let map = null, mapLayer = null, mapFitted = false, haveLeaflet = typeof L !== "undefined";
+let map = null, mapLayer = null, tileLayer = null, mapFitted = false, haveLeaflet = typeof L !== "undefined";
+const isDark = () => { const t = document.documentElement.dataset.theme; return t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches); };
+/* Dark page: use MAP_TILE_URL_DARK if set, otherwise darken the normal tiles with a CSS filter (see style.css). */
+function applyMapTheme() {
+  const dark = isDark(), own = dark && CONFIG.tile_url_dark;
+  if (tileLayer) tileLayer.setUrl(own ? CONFIG.tile_url_dark : CONFIG.tile_url);
+  $("map").classList.toggle("dark-tiles", dark && !own);
+}
+document.addEventListener("themechange", () => { applyMapTheme(); setTimeout(redrawAll, 50); });
 const unwrap = (lon, ref) => ref + ((((lon - ref + 540) % 360) + 360) % 360) - 180;
 function initMap() {
   if (!haveLeaflet) { $("map").innerHTML = '<canvas class="fallback-map" id="fb"></canvas>'; $("map-note").textContent = "Map library not loaded (no internet?). Showing a plain latitude/longitude plot."; return; }
   map = L.map("map", { worldCopyJump: true, minZoom: 1, zoomControl: true }).setView([20, 0], 2);
-  L.tileLayer(CONFIG.tile_url, { attribution: CONFIG.attribution, maxZoom: 8 }).addTo(map);
+  tileLayer = L.tileLayer(isDark() && CONFIG.tile_url_dark ? CONFIG.tile_url_dark : CONFIG.tile_url, { attribution: CONFIG.attribution, maxZoom: 8 }).addTo(map);
   mapLayer = L.layerGroup().addTo(map);
+  applyMapTheme();
 }
 function drawMap(gps) {
   const showLines = $("map-lines").checked;
@@ -338,13 +354,57 @@ function renderGps(st) {
     g.satellites.map((s) => `<tr><td><span class="dot" style="background:${gcol(s.gnss)}"></span>${esc(s.id)}</td><td class="txt">${esc(s.gnss)}</td><td>${fmtNum(s.el, 0, "°")}</td><td>${fmtNum(s.az, 0, "°")}</td><td>${isNum(s.snr) ? s.snr.toFixed(0) : "—"}</td><td>${s.used ? "yes" : "no"}</td></tr>`).join("");
   drawSky(g.satellites);
 }
+const fmtInt = (s) => (isNum(s) ? (s < 1 ? s.toFixed(2) + " s" : fmtAge(s)) : "—");
+let clientFilter = "";
+function renderClients(st) {
+  const c = st.clients; if (!c) return;
+  const sum = $("clients-sum"), table = $("clients-table"), note = $("clients-note"), filter = $("clients-filter");
+  const hide = (v) => { filter.hidden = v; table.parentElement.hidden = v; };
+  note.className = "note";
+  if (!c.configured) {
+    sum.innerHTML = ""; hide(true); $("clients-hint").textContent = "";
+    note.textContent = "Not set up yet. chrony shows its client list only to programs on the server itself, so a small agent has to run there. " +
+      "Install it, then set AGENT_URL and AGENT_TOKEN for this dashboard. Steps: docs/clients.md in the project.";
+    return;
+  }
+  if (c.total == null) {
+    sum.innerHTML = ""; hide(true); $("clients-hint").textContent = "";
+    note.className = "note warn";
+    note.textContent = c.error ? c.error + ". Check AGENT_URL and AGENT_TOKEN. If the agent is reachable but chronyc fails, run it as root or as the chrony user. python -m app.selftest shows details." : "Waiting for the agent…";
+    return;
+  }
+  const sumItem = (v, l) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`;
+  sum.innerHTML = sumItem(c.total, "clients seen") + sumItem(c.active, "active in the last " + Math.round(c.active_window_s / 60) + " min") +
+    sumItem((c.requests ?? 0).toLocaleString(), "requests counted") + sumItem((c.dropped ?? 0).toLocaleString(), "dropped by rate limit");
+  $("clients-hint").textContent = c.age_s != null ? "updated " + fmtAge(c.age_s) + " ago" : "";
+  if (c.view === "count") {
+    hide(true); note.textContent = "Addresses are hidden (CLIENTS_VIEW=count).";
+    return;
+  }
+  hide(false);
+  const q = clientFilter.trim().toLowerCase(), rows = c.rows.filter((r) => !q || r.addr.toLowerCase().includes(q));
+  const state = (r) => (r.last_s != null && r.last_s <= c.active_window_s ? '<span class="st"><i class="dot on"></i>active</span>'
+    : '<span class="st"><i class="dot hollow"></i>idle</span>');
+  table.innerHTML = `<tr><th>Client</th><th>Status</th><th>Last request</th><th class="num">Interval</th><th class="num">Requests</th><th class="num">Dropped</th></tr>` +
+    (rows.map((r) => `<tr><td class="txt">${esc(r.addr)}</td><td class="txt">${state(r)}</td><td>${r.last_s == null ? "never" : fmtAge(r.last_s) + " ago"}</td>` +
+      `<td class="num" title="average time between requests">${fmtInt(r.interval_s)}</td><td class="num">${r.ntp.toLocaleString()}</td><td class="num">${r.ntp_drop.toLocaleString()}</td></tr>`).join("")
+      || `<tr><td class="txt" colspan="6">${q ? "No client matches the filter." : "No client has used this server yet."}</td></tr>`);
+  const notes = [];
+  if (!c.ok) { note.className = "note warn"; notes.push((c.error || "The agent is not answering") + ". Showing the last list received."); }
+  if (c.view === "masked") notes.push("Addresses are partly hidden (CLIENTS_VIEW=masked).");
+  if (c.truncated) notes.push(`Showing the ${c.rows.length} most recent of ${c.total} clients.`);
+  notes.push("Counts start when chrony starts, and an idle client stays in the list until chrony forgets it.");
+  note.textContent = notes.join(" ");
+}
+$("clients-filter").addEventListener("input", (e) => { clientFilter = e.target.value; if (lastStatus) renderClients(lastStatus); });
+
 function renderServer(st) {
   const s = st.server.serverstats;
   $("srv-kpis").innerHTML = s ? [
     kpi("Requests per second", fmtNum(s.ntp_rate, 1)), kpi("Total requests", (s.ntp_rx ?? 0).toLocaleString()),
     kpi("Dropped", (s.ntp_dropped ?? 0).toLocaleString(), "rate limited or invalid"), kpi("Control requests", (s.cmd_rx ?? 0).toLocaleString()),
     s.nts_auth != null ? kpi("NTS authenticated", s.nts_auth.toLocaleString()) : "",
-  ].join("") : `<dt style="grid-column:1/-1;color:var(--muted);font-weight:400">Not available remotely. chrony only gives client statistics to programs running on the server itself, so this box stays empty when the dashboard runs on another machine. It does not mean nobody is using the server.</dt>`;
+  ].join("") : `<dt style="grid-column:1/-1;color:var(--muted);font-weight:400">Not available remotely. chrony only gives client statistics to programs running on the server itself, so this box stays empty when the dashboard runs on another machine. It does not mean nobody is using the server. The optional agent fixes this, see docs/clients.md.</dt>`;
 }
 function renderEvents(st) {
   $("events").innerHTML = st.events.map((e) => `<li data-l="${e.level}"><time>${fmtStamp(e.ts)}</time><span class="ic">${ICON[e.level] || "·"}</span><span>${esc(e.message)}</span></li>`).join("") || "<li>No events yet</li>";
@@ -357,12 +417,20 @@ function applyCaps(st) {
   const c = st.capabilities, show = (id, on) => { $(id).hidden = !on; };
   ["map-card", "sky-card", "sat-card", "gps-card"].forEach((id) => show(id, c.gps));
   show("sources-card", c.sources); show("refs-card", c.references);
-  show("srv-card", c.serverstats || c.mode === "chrony");
+  show("srv-card", c.serverstats || c.mode === "chrony"); show("clients-card", c.clients);
   $("sources-card").classList.toggle("full", !c.references); $("sources-card").classList.toggle("wide", c.references);
   $("refs-card").classList.toggle("wide", !c.sources);
   $("server-host").textContent = `${CONFIG.server_host} · ${MODE_LABEL[c.mode] || c.mode}`;
   if (c.gps && !mapStarted) { mapStarted = true; initMap(); setTimeout(() => map && map.invalidateSize(), 50); }
 }
+
+/* ---------- sign-in: a finished session sends the page back to the login screen ---------- */
+const _fetch = window.fetch.bind(window);
+window.fetch = async (...a) => {
+  const r = await _fetch(...a);
+  if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); return new Promise(() => {}); }
+  return r;
+};
 
 /* ---------- main loop ---------- */
 let CONFIG = null, lastStatus = null, failures = 0;
@@ -372,7 +440,7 @@ async function refresh() {
     const st = await (await fetch("/api/status", { cache: "no-store" })).json();
     lastStatus = st; failures = 0;
     $("conn").dataset.state = "ok"; $("conn").textContent = "live";
-    applyCaps(st); renderBanner(st); renderKpis(st); renderSources(st); renderRefs(st); renderServer(st); renderEvents(st);
+    applyCaps(st); renderBanner(st); renderKpis(st); renderSources(st); renderRefs(st); renderServer(st); renderClients(st); renderEvents(st);
     if (st.capabilities.gps) { renderGps(st); drawMap(st.gps); }
     $("ver").textContent = "ntp-dashboard " + st.version;
   } catch (e) {
@@ -383,6 +451,7 @@ async function main() {
   CONFIG = await (await fetch("/api/config")).json();
   $("server-name").textContent = CONFIG.server_name; document.title = CONFIG.server_name + " · NTP monitor";
   $("server-host").textContent = CONFIG.server_host;
+  if (CONFIG.auth && CONFIG.auth.mode === "login") { $("whoami").textContent = CONFIG.auth.user; $("signout").hidden = false; }
   if (CONFIG.references.length) CHARTS.splice(5, 0, { id: "refs", title: "Your server vs public servers", time: true, zero: true,
     series: CONFIG.references.map((h, i) => ["ref.diff." + h, h, "--s" + ((i % 4) + 1)]) });
   buildCharts();

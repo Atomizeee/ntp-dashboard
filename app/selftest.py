@@ -7,7 +7,7 @@ import json
 import socket
 import time
 
-from . import ntpq
+from . import agent, ntpq
 from .backends import chrony_snapshot, ntpd_snapshot
 from .chrony import ChronyError, run_chronyc
 from .config import Config
@@ -110,6 +110,23 @@ def main() -> int:
                 print("      hint: gpsd listens on 127.0.0.1 by default; see the README to open it to this machine.")
             else:
                 print(f"[INFO] gpsd: not reachable ({e}). Fine if this server has no GPS; the satellite panels stay hidden.")
+
+    # 3b) chrony agent for the client list (optional)
+    if cfg.agent_url and not cfg.agent_token:
+        bad += not _line(False, "agent", "AGENT_URL is set but AGENT_TOKEN is empty")
+    elif cfg.agent_url:
+        try:
+            res = agent.fetch(cfg.agent_url, cfg.agent_token)
+            if res["clients"] is None:
+                bad += not _line(False, "agent", f"reachable, but chronyc clients failed: {res['errors'].get('clients')}")
+                print("      hint: run the agent as root or as the chrony user (for example _chrony on Debian).")
+            else:
+                _line(True, "agent", f"{len(res['clients'])} NTP client(s) seen, "
+                                     f"request counters {'ok' if res['serverstats'] else 'not available'}")
+        except agent.AgentError as e:
+            bad += not _line(False, "agent", e)
+    else:
+        print("[INFO] agent: not configured (optional). Set AGENT_URL and AGENT_TOKEN to see which clients use the server.")
 
     # 4) public servers (optional)
     for host in cfg.reference_servers:

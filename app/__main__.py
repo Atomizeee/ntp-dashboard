@@ -18,8 +18,14 @@ def main() -> None:
              f"{cfg.gpsd_host}:{cfg.gpsd_port} ({cfg.gpsd_mode})" if cfg.gpsd_mode != "false" else "off",
              cfg.ntp_port, ",".join(cfg.reference_servers) or "none")
     monitor = Monitor(cfg)
+    try:
+        srv = make_server(monitor, cfg)
+    except ValueError as e:
+        log.error("configuration problem: %s", e)
+        raise SystemExit(2)
     monitor.start()
-    srv = make_server(monitor, cfg)
+    log.info("sign-in: %s", {"login": f"login page (user {cfg.auth_user})", "basic": "browser password pop-up",
+                             "none": "off, anyone who can reach the page can see it"}[cfg.auth_mode])
 
     def shutdown(*_):
         threading.Thread(target=srv.shutdown, daemon=True).start()

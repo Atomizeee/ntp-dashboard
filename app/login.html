@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sign in · {{name}}</title>
+<link rel="icon" href="/login-assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/login-assets/login.css">
+</head>
+<body data-preview="{{preview}}">
+<div class="split">
+  <main class="side">
+    <form method="post" action="/login" class="card">
+      <h1>{{name}}</h1>
+      <p class="lead">Sign in to see this server's time.</p>
+      {{error}}
+      <input type="hidden" name="next" value="{{next}}">
+      <label for="u">User name</label>
+      <input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      <label for="p">Password</label>
+      <input id="p" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <footer>ntp-dashboard {{version}}</footer>
+  </main>
+  <aside class="stage" aria-label="Live time and satellites">
+    <canvas id="globe" aria-hidden="true"></canvas>
+    <div class="readout">
+      <div class="clock" id="clock" role="timer" aria-live="off">--:--:--<small>.---</small></div>
+      <div class="date" id="date">UTC, from this server</div>
+      <div class="facts" id="facts"></div>
+    </div>
+  </aside>
+</div>
+<script src="/login-assets/login.js"></script>
+</body>
+</html>

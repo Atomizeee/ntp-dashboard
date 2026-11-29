@@ -96,9 +96,15 @@ def parse_response(data: bytes, expected_origin: int, t1_ns: int, t4_ns: int,
     }
 
 
-def query_once(host: str, port: int, timeout: float) -> dict:
+def resolve(host: str, port: int) -> list:
+    """Addresses to try, IPv4 first. A host with only a private IPv6 address (common in Docker) would
+    otherwise be tried on IPv6 first and fail for names that also have an AAAA record."""
     infos = socket.getaddrinfo(host, port, 0, socket.SOCK_DGRAM)
-    family, stype, proto, _canon, addr = infos[0]
+    return sorted(infos, key=lambda i: i[0] != socket.AF_INET)
+
+
+def _query(info, timeout: float) -> dict:
+    family, stype, proto, _canon, addr = info
     with socket.socket(family, stype, proto) as sock:
         sock.settimeout(timeout)
         t1_ns = time.time_ns()
@@ -109,6 +115,16 @@ def query_once(host: str, port: int, timeout: float) -> dict:
         p4 = time.perf_counter_ns()
         t4_ns = time.time_ns()
     return parse_response(data, t1_ntp, t1_ns, t4_ns, p4 - p1)
+
+
+def query_once(host: str, port: int, timeout: float) -> dict:
+    last: Exception = OSError("no address")
+    for info in resolve(host, port)[:2]:  # the first address, then one fallback
+        try:
+            return _query(info, timeout)
+        except (OSError, NtpError) as e:
+            last = e
+    raise last
 
 
 class NtpProber(threading.Thread):
