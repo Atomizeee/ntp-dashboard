@@ -432,6 +432,26 @@ window.fetch = async (...a) => {
   return r;
 };
 
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+/* ---------- alerts line in the footer ---------- */
+function renderAlerts() {
+  const a = CONFIG.alerts, el = $("alerts");
+  if (!a || !a.channels.length) { el.textContent = "Alerts: off"; return; }
+  el.textContent = "Alerts: " + a.channels.join(", ") + " · ";
+  const b = document.createElement("button"); b.type = "button"; b.className = "linklike"; b.textContent = "send a test";
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = "sending…";
+    try {
+      const r = await fetch("/api/notify/test", { method: "POST" }), j = await r.json();
+      const bad = Object.entries(j).filter(([, v]) => v !== "ok");
+      b.textContent = r.ok && !bad.length ? "sent" : (j.error || bad.map(([k, v]) => k + ": " + v).join("; "));
+    } catch (e) { b.textContent = "failed"; }
+    setTimeout(() => { b.disabled = false; b.textContent = "send a test"; }, 6000);
+  };
+  el.appendChild(b);
+}
+
 /* ---------- main loop ---------- */
 let CONFIG = null, lastStatus = null, failures = 0;
 function redrawAll() { renderCharts(); if (lastStatus && lastStatus.gps) { drawSky(lastStatus.gps.satellites); drawMap(lastStatus.gps); } }
@@ -451,6 +471,7 @@ async function main() {
   CONFIG = await (await fetch("/api/config")).json();
   $("server-name").textContent = CONFIG.server_name; document.title = CONFIG.server_name + " · NTP monitor";
   $("server-host").textContent = CONFIG.server_host;
+  renderAlerts();
   if (CONFIG.auth && CONFIG.auth.mode === "login") { $("whoami").textContent = CONFIG.auth.user; $("signout").hidden = false; }
   if (CONFIG.references.length) CHARTS.splice(5, 0, { id: "refs", title: "Your server vs public servers", time: true, zero: true,
     series: CONFIG.references.map((h, i) => ["ref.diff." + h, h, "--s" + ((i % 4) + 1)]) });

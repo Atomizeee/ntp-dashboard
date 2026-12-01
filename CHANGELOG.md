@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Alerts.** Get a message when the server stops being healthy and when it recovers, by ntfy (phone push), a JSON webhook or email. A problem must last `NOTIFY_DELAY_S` (default 120 s) before anyone is told, so short wobbles stay quiet. Options for reminders, a minimum level and recovery messages. Test with `python -m app.notifytest` or the "send a test" link in the page footer. See `docs/alerts.md`.
+- **Installable app (PWA).** The dashboard installs on Android, iOS and desktop with its own icon and full-screen window, and shows a short offline page when the server can't be reached. Live data is never cached. See `docs/mobile.md`.
+- The manifest, service worker and icons are served without sign-in (the browser fetches them without the cookie). They contain nothing private.
+- Tests: 97 (was 81).
+
 ## 0.2.0
 
 - **NTP clients (chrony).** A new card lists the machines that use your server: address, last request, average interval, requests and dropped packets, with a filter, an active count and a history chart. It reads the data through a small optional agent (`agent/chrony-agent.py`) that runs on the NTP server, because chrony shows its client list only to local programs. See `docs/clients.md`.

@@ -1,6 +1,7 @@
 "use strict";
 /* Sign-in page: a globe with the satellites the server hears right now, and the server's own time. */
 (function () {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   const mode = document.body.dataset.preview;
   if (mode === "off") return;
   const $ = (id) => document.getElementById(id);

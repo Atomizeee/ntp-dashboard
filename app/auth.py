@@ -227,6 +227,7 @@ class Auth:
         self.mode = cfg.auth_mode
         self.limiter = LoginLimiter()
         self.throttle = Throttle()
+        self.test_throttle = Throttle(limit=3, per=60.0)
         self.sessions: Optional[Sessions] = None
         self.check: Optional[PasswordCheck] = None
         self._basic = None

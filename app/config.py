@@ -92,6 +92,22 @@ class Config:
     auth_cookie_secure: str = "auto"   # auto | true | false
     login_preview: str = "full"   # sign-in page extras: full (globe, satellites, clock) | clock | off
     trust_proxy: bool = False   # believe X-Forwarded-For / X-Forwarded-Proto from a reverse proxy
+    # alerts
+    notify_min_level: str = "warn"      # warn | bad: lowest level that counts as a problem
+    notify_delay_s: float = 120.0       # how long a problem must last before anyone is told
+    notify_repeat_s: float = 0.0        # remind again after this long while still broken, 0 = never
+    notify_recovery: bool = True
+    notify_link: str = ""               # address of this dashboard, added to messages
+    notify_ntfy_url: str = ""           # e.g. https://ntfy.sh/my-secret-topic
+    notify_ntfy_token: str = ""
+    notify_webhook_url: str = ""
+    notify_smtp_host: str = ""
+    notify_smtp_port: int = 587
+    notify_smtp_security: str = "starttls"   # starttls | ssl | none
+    notify_smtp_user: str = ""
+    notify_smtp_password: str = ""
+    notify_email_from: str = ""
+    notify_email_to: str = ""
     # history
     data_dir: str = "/data"
     history_days: int = 7
@@ -161,6 +177,21 @@ class Config:
             auth_cookie_secure=_choice("AUTH_COOKIE_SECURE", "auto", ("auto", "true", "false")),
             trust_proxy=_bool("TRUST_PROXY", False),
             login_preview=_choice("LOGIN_PREVIEW", "full", ("full", "clock", "off")),
+            notify_min_level=_choice("NOTIFY_MIN_LEVEL", "warn", ("warn", "bad")),
+            notify_delay_s=max(0.0, _float("NOTIFY_DELAY_S", 120.0)),
+            notify_repeat_s=max(0.0, _float("NOTIFY_REPEAT_S", 0.0)),
+            notify_recovery=_bool("NOTIFY_RECOVERY", True),
+            notify_link=_str("NOTIFY_LINK"),
+            notify_ntfy_url=_str("NOTIFY_NTFY_URL"),
+            notify_ntfy_token=_str("NOTIFY_NTFY_TOKEN"),
+            notify_webhook_url=_str("NOTIFY_WEBHOOK_URL"),
+            notify_smtp_host=_str("NOTIFY_SMTP_HOST"),
+            notify_smtp_port=_int("NOTIFY_SMTP_PORT", 587),
+            notify_smtp_security=_choice("NOTIFY_SMTP_SECURITY", "starttls", ("starttls", "ssl", "none")),
+            notify_smtp_user=_str("NOTIFY_SMTP_USER"),
+            notify_smtp_password=_str("NOTIFY_SMTP_PASSWORD"),
+            notify_email_from=_str("NOTIFY_EMAIL_FROM"),
+            notify_email_to=_str("NOTIFY_EMAIL_TO"),
             data_dir=_str("DATA_DIR", "/data"),
             history_days=max(1, _int("HISTORY_DAYS", 7)),
             sample_interval=max(2.0, _float("SAMPLE_INTERVAL", 10.0)),

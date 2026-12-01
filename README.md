@@ -20,6 +20,8 @@ It answers the questions that matter: *Is my time server healthy? How accurate i
 - **GPS panels (optional)**: satellite map, sky plot, signal strength, fix quality, HDOP and PPS offset, shown only when gpsd is available.
 - **Clients (chrony)**: which machines use your server, when they last asked, how often, and request counters, through a small optional agent. Addresses can be masked or hidden.
 - **Sign-in (optional)**: a login page with a live globe, the satellites in view and the server time to the millisecond, signed session cookie, sign-out and brute-force slowdown. See [Authentication](docs/authentication.md).
+- **Alerts**: ntfy phone push, webhook or email when the server stops being healthy and when it recovers, with a delay so short wobbles stay quiet. See [Alerts](docs/alerts.md).
+- **Install as an app** on Android, iOS or desktop (PWA), with an offline page. See [Phone and tablet](docs/mobile.md).
 - **History** from 1 hour to 7 days, a time-source table, NTP request rate and an event log.
 - **Small and private**: one container, Python standard library only, no database server, no telemetry. Data stays in a local SQLite file.
 
@@ -45,7 +47,7 @@ Create a folder with two files.
 ```yaml
 services:
   ntp-dashboard:
-    image: atomizeee/ntp-dashboard:latest   # or ghcr.io/atomizeee/ntp-dashboard:latest
+    image: <dockerhub-user>/ntp-dashboard:latest   # or ghcr.io/<you>/ntp-dashboard:latest
     container_name: ntp-dashboard
     restart: unless-stopped
     init: true
@@ -86,7 +88,7 @@ Running on the same machine as the NTP server? Replace the `ports:` block with `
 You need Docker with the Compose plugin on any machine that can reach the NTP server.
 
 ```bash
-git clone https://github.com/Atomizeee/ntp-dashboard.git
+git clone https://github.com/<you>/ntp-dashboard.git
 cd ntp-dashboard
 cp .env.example .env          # set SERVER_HOST to your NTP server's IP or name
 docker compose up -d --build
@@ -113,6 +115,8 @@ Pick the guide for your setup. Each takes a few minutes.
 | [pfSense and OPNsense (ntpd)](docs/pfsense.md) | Allowing status queries |
 | [GPS and PPS with gpsd](docs/gps.md) | Listening on the LAN, receiver setup notes |
 | [Client list](docs/clients.md) | See which clients use a chrony server (optional agent) |
+| [Alerts (ntfy, webhook, email)](docs/alerts.md) | Get notified when the server has a problem |
+| [Phone and tablet](docs/mobile.md) | Install as an app, notifications |
 | [Authentication and reverse proxy](docs/authentication.md) | Sign-in page, password hash, TLS proxy |
 | [Basic mode and public servers](docs/basic-mode.md) | When you can't change the server |
 | [Gitea and GitHub](docs/gitea.md) | CI on a self-hosted Gitea runner, moving to GitHub |
@@ -138,6 +142,7 @@ Settings are environment variables, normally set in `.env`. See [`.env.example`]
 | `CLIENTS_VIEW` | `full` | `full`, `masked` (hide the host part of addresses) or `count` (no addresses) |
 | `HOST_PORT` | `8080` | Published port (`docker-compose.yml`) |
 | `AUTH_USER` + `AUTH_PASSWORD_HASH` (or `AUTH_PASSWORD`) | off | Sign-in page with a session cookie. Make a hash with `python -m app.passwd`. See [docs/authentication.md](docs/authentication.md) |
+| `NOTIFY_NTFY_URL`, `NOTIFY_WEBHOOK_URL`, `NOTIFY_SMTP_HOST` + `NOTIFY_EMAIL_TO` | off | Alert channels; more settings in [docs/alerts.md](docs/alerts.md) |
 | `LOGIN_PREVIEW` | `full` | Sign-in page extras: `full` globe, satellites and clock; `clock`; `off` |
 | `TRUST_PROXY` | `false` | Behind a reverse proxy: trust `X-Forwarded-For` / `-Proto` |
 | `BASIC_AUTH_USER` / `BASIC_AUTH_PASS` | off | Older option: the browser's password pop-up |
@@ -206,7 +211,7 @@ No third-party Python packages are used. The frontend is plain JavaScript with L
 
 ## Roadmap
 
-Sign-in with OpenID Connect (Authentik, Google) and TOTP, several servers on one page, NTS statistics, alerts by email or webhook.
+Sign-in with OpenID Connect (Authentik, Google) and TOTP, several servers on one page, NTS statistics, browser push without ntfy.
 
 ## License
 

@@ -74,12 +74,12 @@ docker compose up -d --build
 2. Push everything, including tags:
 
 ```bash
-git remote add github https://github.com/Atomizeee/ntp-dashboard.git
+git remote add github https://github.com/<you>/ntp-dashboard.git
 git push github main --tags
 ```
 
-3. On GitHub the workflow in `.github/workflows/` runs by itself. Under Settings > Actions > General, set **Workflow permissions** to *Read and write* so the image can be published to `ghcr.io/atomizeee/ntp-dashboard`.
-4. Replace `Atomizeee` in the README's `git clone` line.
+3. On GitHub the workflow in `.github/workflows/` runs by itself. Under Settings > Actions > General, set **Workflow permissions** to *Read and write* so the image can be published to `ghcr.io/<you>/ntp-dashboard`.
+4. Replace `<you>` in the README's `git clone` line.
 5. Optional: keep Gitea as the main copy and let it mirror to GitHub: Repository > Settings > Mirror settings > **Push mirror**, with a GitHub personal access token.
 
 Issues, pull requests and wiki pages don't move with `git push`. Gitea's migration tool can import from GitHub, but not export to it, so if you have any, recreate them by hand.

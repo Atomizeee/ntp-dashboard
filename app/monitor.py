@@ -14,6 +14,7 @@ from . import agent as agent_mod
 from .chrony import mask_address
 from .backends import BACKEND_ERRORS, FETCHERS, probe_tracking
 from .gpsd import GpsdClient
+from .notify import make_alerts
 from .ntpprobe import NtpProber, split_hostport
 from .sats import normalize_sat, sub_satellite_point
 from .store import Store
@@ -271,6 +272,7 @@ class Monitor:
         self._prev: Dict[str, object] = {}
         self._probe_state = None
         self._gps_seen = False
+        self.notifier, self._alerts = make_alerts(cfg)
 
     def _make_ref(self, spec: str, max_age: float) -> NtpProber:
         host, port = split_hostport(spec)
@@ -280,6 +282,9 @@ class Monitor:
     # ---- lifecycle
     def start(self) -> None:
         self.store.add_event("info", "start", "Dashboard started")
+        self.notifier.start()
+        if self.notifier.channels:
+            log.info("alerts: %s (after %d s, from level %s)", ", ".join(self.notifier.channels), self.cfg.notify_delay_s, self.cfg.notify_min_level)
         if self.gps:
             self.gps.start()
         self.probe.start()
@@ -627,6 +632,9 @@ class Monitor:
                 st = self.status()
                 self.store.add_samples(time.time(), self._metrics(st))
                 self._detect_events(st)
+                if self.notifier.channels:
+                    self._alerts.observe(st["banner"]["level"], st["banner"]["title"],
+                                        [f'{c["label"]}: {c["detail"]}' for c in st["checks"] if c["state"] in ("warn", "bad")])
                 if time.time() - last_prune > 3600:
                     self.store.prune()
                     last_prune = time.time()

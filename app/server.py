@@ -19,6 +19,12 @@ log = logging.getLogger("http")
 STATIC = os.path.realpath(os.path.join(os.path.dirname(__file__), "static"))
 LOGIN_PAGE = os.path.join(os.path.dirname(__file__), "login.html")
 MAX_FORM = 4096
+# Files that make the dashboard installable. They hold nothing private, and the browser fetches the
+# manifest and service worker without the login cookie, so they must be open.
+PWA_FILES = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+             "/offline.html": ("offline.html", "text/html; charset=utf-8")}
+for _icon in ("icon-192.png", "icon-512.png", "maskable-512.png", "apple-touch-icon.png"):
+    PWA_FILES["/icons/" + _icon] = ("icons/" + _icon, "image/png")
 # The only files anyone may fetch before signing in (the sign-in page itself).
 PUBLIC_ASSETS = {"/login-assets/login.css": "login.css", "/login-assets/login.js": "login.js",
                  "/login-assets/land.json": "land.json", "/login-assets/favicon.svg": "favicon.svg"}
@@ -122,6 +128,17 @@ def make_handler(monitor, cfg):
                 self.close_connection = True
                 return self._send(413, b"too large\n", "text/plain", {"Connection": "close"})
             body = self.rfile.read(n) if n else b""
+            if path == "/api/notify/test":
+                if auth.identify(self.headers) is None:
+                    return self._json({"error": "login required"}, 401)
+                if not self._same_origin():
+                    return self._send(403, b"cross-site request refused\n", "text/plain")
+                if not monitor.notifier.channels:
+                    return self._json({"error": "no alert channel is set up"}, 400)
+                if not auth.test_throttle.allow(self._ip()):
+                    return self._json({"error": "slow down"}, 429)
+                return self._json(monitor.notifier.deliver({"kind": "test", "level": "ok", "title": "This is a test alert",
+                                                            "details": [], "since_s": 0}))
             if auth.mode != "login" or path not in ("/login", "/logout"):
                 return self._send(404, b"not found\n", "text/plain")
             if not self._same_origin():
@@ -145,6 +162,19 @@ def make_handler(monitor, cfg):
             path = url.path
             if path == "/healthz":
                 return self._send(200, b"ok\n", "text/plain")
+            if path in PWA_FILES:
+                rel, ctype = PWA_FILES[path]
+                with open(os.path.join(STATIC, "pwa", rel), "rb") as f:
+                    return self._send(200, f.read(), ctype, {"Cache-Control": "no-cache"})
+            if path == "/manifest.webmanifest":
+                icons = [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                         {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                         {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]
+                return self._send(200, json.dumps({"name": cfg.server_name, "short_name": cfg.server_name[:12] or "NTP",
+                                                   "description": "Time server status", "id": "/", "start_url": "/", "scope": "/",
+                                                   "display": "standalone", "background_color": "#0f1218",
+                                                   "theme_color": "#12161d", "icons": icons}).encode(),
+                                  "application/manifest+json", {"Cache-Control": "no-cache"})
             if auth.mode == "login" and path in PUBLIC_ASSETS:
                 return self._public_asset(path)
             if auth.mode == "login" and path in ("/api/public", "/api/public/time"):
@@ -175,7 +205,8 @@ def make_handler(monitor, cfg):
                                        "history_days": cfg.history_days, "metrics": list(METRICS),
                                        "ntp_host": cfg.ntp_host, "server_host": cfg.server_host,
                                        "references": list(cfg.reference_servers),
-                                       "auth": {"mode": auth.mode, "user": user}})
+                                       "auth": {"mode": auth.mode, "user": user},
+                                       "alerts": {"channels": monitor.notifier.channels, "last": monitor.notifier.last}})
                 if path == "/api/history":
                     q = parse_qs(url.query)
                     metrics = [m for m in (q.get("metrics", [""])[0]).split(",") if m]

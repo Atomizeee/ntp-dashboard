@@ -2,7 +2,7 @@
 
 A self-hosted, one-page web dashboard for **any NTP server**: a GPS/PPS-disciplined chrony box, a Proxmox host syncing to a pool, a pfSense or OPNsense firewall, or any Linux server running chrony or ntpd.
 
-![Dashboard](https://raw.githubusercontent.com/Atomizeee/ntp-dashboard/main/docs/screenshot-gps.png)
+![Dashboard](https://raw.githubusercontent.com/<you>/ntp-dashboard/main/docs/screenshot-gps.png)
 
 ## What it shows
 
@@ -23,7 +23,7 @@ Works with chrony (full detail), ntpd (full detail) and any other NTP server (ba
 ```yaml
 services:
   ntp-dashboard:
-    image: atomizeee/ntp-dashboard:latest
+    image: <dockerhub-user>/ntp-dashboard:latest
     container_name: ntp-dashboard
     restart: unless-stopped
     init: true
@@ -62,7 +62,7 @@ Or with plain `docker run`:
 ```bash
 docker run -d --name ntp-dashboard --restart unless-stopped \
   -p 8080:8080 -e SERVER_HOST=192.168.1.10 \
-  -v ntp-dashboard-data:/data atomizeee/ntp-dashboard:latest
+  -v ntp-dashboard-data:/data <dockerhub-user>/ntp-dashboard:latest
 ```
 
 ## Main settings
@@ -73,13 +73,14 @@ docker run -d --name ntp-dashboard --restart unless-stopped \
 | `SERVER_TYPE` | `auto` | `auto`, `chrony`, `ntpd` or `probe` |
 | `GPSD_ENABLED` | `auto` | Show GPS panels when gpsd answers |
 | `REFERENCE_SERVERS` | `time.cloudflare.com,time.google.com` | Public servers for the cross-check, empty to disable |
-| `AUTH_USER` + `AUTH_PASSWORD_HASH` | off | Sign-in page. Make a hash: `docker run --rm -it atomizeee/ntp-dashboard python -m app.passwd` |
+| `AUTH_USER` + `AUTH_PASSWORD_HASH` | off | Sign-in page. Make a hash: `docker run --rm -it <dockerhub-user>/ntp-dashboard python -m app.passwd` |
+| `NOTIFY_NTFY_URL` | off | Phone alerts through ntfy (also `NOTIFY_WEBHOOK_URL`, email) |
 | `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy |
 
-All settings, server preparation guides (chrony, pfSense, GPS) and troubleshooting are in the [full documentation](https://github.com/Atomizeee/ntp-dashboard#readme).
+All settings, server preparation guides (chrony, pfSense, GPS) and troubleshooting are in the [full documentation](https://github.com/<you>/ntp-dashboard#readme).
 
 ## Tags
 
 `latest` is the newest release. Version tags such as `0.1.0` and `0.1` are also available. Images are built for `linux/amd64` and `linux/arm64`.
 
-Source code and issues: https://github.com/Atomizeee/ntp-dashboard. Licensed under MIT.
+Source code and issues: https://github.com/<you>/ntp-dashboard. Licensed under MIT.
