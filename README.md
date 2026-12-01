@@ -47,7 +47,7 @@ Create a folder with two files.
 ```yaml
 services:
   ntp-dashboard:
-    image: <dockerhub-user>/ntp-dashboard:latest   # or ghcr.io/<you>/ntp-dashboard:latest
+    image: atomizeee/ntp-dashboard:latest   # or ghcr.io/atomizeee/ntp-dashboard:latest
     container_name: ntp-dashboard
     restart: unless-stopped
     init: true
@@ -88,7 +88,7 @@ Running on the same machine as the NTP server? Replace the `ports:` block with `
 You need Docker with the Compose plugin on any machine that can reach the NTP server.
 
 ```bash
-git clone https://github.com/<you>/ntp-dashboard.git
+git clone https://github.com/Atomizeee/ntp-dashboard.git
 cd ntp-dashboard
 cp .env.example .env          # set SERVER_HOST to your NTP server's IP or name
 docker compose up -d --build

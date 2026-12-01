@@ -25,7 +25,7 @@ Download the agent and create its settings:
 ```bash
 sudo mkdir -p /opt/ntp-dashboard-agent
 sudo curl -fsSL -o /opt/ntp-dashboard-agent/chrony-agent.py \
-  https://raw.githubusercontent.com/<you>/ntp-dashboard/main/agent/chrony-agent.py
+  https://raw.githubusercontent.com/Atomizeee/ntp-dashboard/main/agent/chrony-agent.py
 
 echo "AGENT_TOKEN=$(openssl rand -hex 16)" | sudo tee /etc/ntp-dashboard-agent.env
 echo "AGENT_ALLOW=192.168.1.20" | sudo tee -a /etc/ntp-dashboard-agent.env   # the dashboard host
