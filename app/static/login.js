@@ -60,10 +60,28 @@
   let land = null;
   const cv = $("globe"), g = mode === "full" ? cv.getContext("2d") : null;
   let W = 0, H = 0, dpr = 1;
+  const phone = matchMedia("(max-width: 800px)");
+  const sideways = matchMedia("(max-height: 520px) and (min-width: 560px)");
+  let geo = { R: 100, cx: 0, cy: 0 };
   function size() {
     dpr = Math.min(2, devicePixelRatio || 1);
     W = cv.clientWidth; H = cv.clientHeight;
     cv.width = W * dpr; cv.height = H * dpr;
+    geo = geometry();
+  }
+  // Where the globe goes. On a phone it sits between the clock at the top and the form card below.
+  function geometry() {
+    if (phone.matches && !sideways.matches) {
+      const top = document.querySelector(".readout").getBoundingClientRect().bottom;
+      const card = document.querySelector(".card").getBoundingClientRect().top + scrollY;  // where the card sits when not scrolled
+      const room = Math.max(120, card - top - 6);
+      const R = Math.max(48, Math.min(W * 0.27, room / 2 / 1.25));
+      // sit a little low: the outer satellites may slip behind the glass card, never behind the clock text
+      return { R, cx: W / 2, cy: top + 3 + room / 2 + R * 0.3 };
+    }
+    const room = H - (H < 520 ? 90 : 190);            // keep clear of the clock
+    const R = Math.min(W, room) / 2 / 1.9;
+    return { R, cx: W / 2, cy: room / 2 };
   }
   function project(lat, lon, lat0, lon0, r) {
     const p = lat * R2D, dl = (lon - lon0) * R2D, p0 = lat0 * R2D;
@@ -79,8 +97,7 @@
     const sky = info && info.sky;
     const lat0 = (sky ? sky.lat : 20) + (reduce ? 0 : Math.sin(t / 9000) * 3);
     const lon0 = (sky ? sky.lon : 10) + (reduce ? 0 : Math.sin(t / 13000) * 6);
-    const room = H - (W < 600 ? 120 : 190); // keep clear of the clock
-    const R = Math.min(W, room) / 2 / 1.9, cx = W / 2, cy = room / 2;
+    const { R, cx, cy } = geo;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
     // atmosphere and ocean
@@ -136,7 +153,9 @@
   async function start() {
     tick();
     if (g) {
-      size(); addEventListener("resize", size);
+      size(); addEventListener("resize", size); addEventListener("load", size);
+      if (window.visualViewport) visualViewport.addEventListener("resize", size);
+      setTimeout(size, 600);                           // fonts and the error box can change the layout
       fetch("/login-assets/land.json").then((r) => r.json()).then((j) => { land = j.rings; }).catch(() => {});
       requestAnimationFrame(frame);
     }

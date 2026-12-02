@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- **Sign-in page on phones.** The globe now fills the screen behind the clock, with the sign-in form as a glass card below it, so everything fits one screen and nothing needs scrolling. Held sideways, the form and globe sit side by side. Input fields are 16 px so iPhones no longer zoom in when you tap them.
+
 ## 0.3.0
 
 - **Alerts.** Get a message when the server stops being healthy and when it recovers, by ntfy (phone push), a JSON webhook or email. A problem must last `NOTIFY_DELAY_S` (default 120 s) before anyone is told, so short wobbles stay quiet. Options for reminders, a minimum level and recovery messages. Test with `python -m app.notifytest` or the "send a test" link in the page footer. See `docs/alerts.md`.
