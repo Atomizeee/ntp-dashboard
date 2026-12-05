@@ -32,6 +32,8 @@
   </main>
   <aside class="stage" aria-label="Live time and satellites">
     <canvas id="globe" aria-hidden="true"></canvas>
+    <button class="recenter" id="recenter" type="button" hidden aria-label="Turn the globe back to the server"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></button>
+    <div class="hint" id="hint" hidden>Drag to turn the globe</div>
     <div class="readout">
       <div class="clock" id="clock" role="timer" aria-live="off">--:--:--<small>.---</small></div>
       <div class="date" id="date">UTC, from this server</div>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- **Turn the globe by hand.** On the sign-in page, drag the globe with a finger or the mouse to look around. It keeps turning for a moment after you let go. A round button appears to bring it back to the server's location, and a double-click does the same with a mouse. With "reduce motion" switched on in the system, it stops where you let go.
+
 ## 0.3.1
 
 - **Sign-in page on phones.** The globe now fills the screen behind the clock, with the sign-in form as a glass card below it, so everything fits one screen and nothing needs scrolling. Held sideways, the form and globe sit side by side. Input fields are 16 px so iPhones no longer zoom in when you tap them.
