@@ -164,6 +164,125 @@
     const z = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(dl);
     return [x * r, y * r, z * r];
   }
+  /* ---------- land outlines ---------- */
+  // Each outline becomes a list of points on the unit sphere. Long edges are split so a straight
+  // line between two points stays close to the true curve.
+  let scratch = null;
+  const TAU = Math.PI * 2;
+  // Signed area (in steradians) on the left of the direction of travel: positive when the ring runs
+  // counter-clockwise seen from outside the globe. Measured on the sphere, so outlines that cross the
+  // 180 degree line or enclose a pole (Antarctica) come out right.
+  function solidAngle(p) {
+    const a = p[0]; let tot = 0;
+    for (let i = 1; i < p.length - 1; i++) {
+      const b = p[i], c = p[i + 1];
+      const triple = a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+      const den = 1 + (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) + (b[0] * c[0] + b[1] * c[1] + b[2] * c[2]) + (c[0] * a[0] + c[1] * a[1] + c[2] * a[2]);
+      tot += 2 * Math.atan2(triple, den);
+    }
+    tot = ((tot % (2 * TAU)) + 2 * TAU) % (2 * TAU);
+    return tot > TAU ? tot - 2 * TAU : tot;
+  }
+  function prepareLand(rings) {
+    const out = [];
+    let maxN = 0;
+    const vec = (la, lo) => { const p = la * R2D, l = lo * R2D, c = Math.cos(p); return [c * Math.cos(l), c * Math.sin(l), Math.sin(p)]; };
+    for (const ring of rings) {
+      let n = ring.length / 2;
+      if (n < 3) continue;
+      const pts = [];
+      for (let i = 0; i < n; i++) pts.push(vec(ring[2 * i + 1], ring[2 * i]));
+      if (solidAngle(pts) < 0) pts.reverse();            // the inside must be on the left of the direction of travel
+      const v = [];
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        v.push(a[0], a[1], a[2]);
+        const th = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+        const k = Math.ceil(th / (3 * R2D));
+        for (let s = 1; s < k; s++) {
+          const t = s / k, sa = Math.sin((1 - t) * th) / Math.sin(th), sb = Math.sin(t * th) / Math.sin(th);
+          v.push(sa * a[0] + sb * b[0], sa * a[1] + sb * b[1], sa * a[2] + sb * b[2]);
+        }
+      }
+      out.push(Float64Array.from(v));
+      maxN = Math.max(maxN, v.length / 3);
+    }
+    const cap = maxN * 2 + 400;
+    scratch = { sx: new Float64Array(maxN), sy: new Float64Array(maxN), sz: new Float64Array(maxN),
+                ox: new Float64Array(cap), oy: new Float64Array(cap), ok: new Uint8Array(cap),
+                ent: new Int32Array(cap), ext: new Int32Array(cap), used: new Uint8Array(cap) };
+    return out;
+  }
+  // Draws the part of every outline that faces us. Where an outline crosses the horizon the shape is
+  // closed along the edge of the globe (counter-clockwise, which keeps the land on the correct side).
+  function drawLand(lat0, lon0, cx, cy, R) {
+    const p0 = lat0 * R2D, l0 = lon0 * R2D, sp = Math.sin(p0), cp = Math.cos(p0), c = Math.cos(l0), s = Math.sin(l0);
+    const { sx, sy, sz, ox, oy, ok, ent, ext, used } = scratch;
+    g.fillStyle = "#2c4f6f"; g.strokeStyle = "rgba(160,200,240,.35)"; g.lineWidth = 0.8;
+    for (const v of land) {
+      const n = v.length / 3;
+      let front = 0;
+      for (let i = 0; i < n; i++) {
+        const X = v[3 * i], Y = v[3 * i + 1], Z = v[3 * i + 2], q = X * c + Y * s;
+        sx[i] = Y * c - X * s; sy[i] = cp * Z - sp * q; sz[i] = sp * Z + cp * q;
+        if (sz[i] >= 0) front++;
+      }
+      if (!front) continue;
+      let m = 0;                                          // 0 = plain point, 1 = leaves the front, 2 = comes back
+      for (let i = 0; i < n; i++) {
+        const j = i + 1 === n ? 0 : i + 1, za = sz[i], zb = sz[j], ina = za >= 0;
+        if (ina) { ox[m] = sx[i]; oy[m] = sy[i]; ok[m++] = 0; }
+        if (ina !== (zb >= 0)) {
+          const t = za / (za - zb), x = sx[i] + t * (sx[j] - sx[i]), y = sy[i] + t * (sy[j] - sy[i]), l = Math.hypot(x, y) || 1;
+          ox[m] = x / l; oy[m] = y / l; ok[m++] = ina ? 1 : 2;
+        }
+      }
+      if (m < 3) continue;
+      let ne = 0;                                         // where the outline comes back into view
+      for (let k = 0; k < m; k++) if (ok[k] === 2) ent[ne++] = k;
+      g.beginPath();
+      if (!ne) {                                          // wholly in view: a plain closed shape
+        for (let k = 0; k < m; k++) { const px = cx + ox[k] * R, py = cy - oy[k] * R; if (k) g.lineTo(px, py); else g.moveTo(px, py); }
+        g.closePath(); g.fill(); g.stroke();
+        continue;
+      }
+      for (let q = 0; q < ne; q++) { let j = ent[q]; while (ok[j] !== 1) j = (j + 1) % m; ext[q] = j; used[q] = 0; }
+      g.beginPath();
+      for (let q0 = 0; q0 < ne; q0++) {
+        if (used[q0]) continue;
+        let q = q0, first = true, guard = 0;
+        do {
+          used[q] = 1;
+          for (let j = ent[q]; ; j = (j + 1) % m) {
+            const px = cx + ox[j] * R, py = cy - oy[j] * R;
+            if (first) { g.moveTo(px, py); first = false; } else g.lineTo(px, py);
+            if (j === ext[q]) break;
+          }
+          // from here follow the edge of the globe counter-clockwise to the nearest point where an outline returns
+          const ex = ext[q], a1 = Math.atan2(oy[ex], ox[ex]);
+          let best = q0, bd = 9;
+          for (let r = 0; r < ne; r++) {
+            const dd = (((Math.atan2(oy[ent[r]], ox[ent[r]]) - a1) % TAU) + TAU) % TAU;
+            if (dd < bd) { bd = dd; best = r; }
+          }
+          const steps = Math.max(2, Math.ceil(bd / 0.07));
+          for (let w = 1; w < steps; w++) { const a = a1 + bd * w / steps; g.lineTo(cx + Math.cos(a) * R, cy - Math.sin(a) * R); }
+          q = best; guard++;
+        } while (q !== q0 && !used[q] && guard <= ne);
+        g.closePath();
+      }
+      g.fill();
+      g.beginPath();                                      // outline only along real coasts, not along the globe's edge
+      for (let q = 0; q < ne; q++) {
+        for (let j = ent[q]; ; j = (j + 1) % m) {
+          const px = cx + ox[j] * R, py = cy - oy[j] * R;
+          if (j === ent[q]) g.moveTo(px, py); else g.lineTo(px, py);
+          if (j === ext[q]) break;
+        }
+      }
+      g.stroke();
+    }
+  }
   // not to scale: orbits are drawn on a compressed shell so they stay on screen next to the globe
   const shellR = (alt) => Math.min(1.85, 1 + 0.5 * Math.pow(alt / 20200, 0.6));
   function draw(t) {
@@ -182,22 +301,7 @@
     const sea = g.createRadialGradient(cx - R * .3, cy - R * .35, R * .1, cx, cy, R);
     sea.addColorStop(0, "#1c3a5e"); sea.addColorStop(1, "#0b1a2e");
     g.fillStyle = sea; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
-    // land
-    if (land) {
-      g.fillStyle = "#2c4f6f"; g.strokeStyle = "rgba(160,200,240,.35)"; g.lineWidth = 0.8;
-      for (const ring of land) {
-        let any = false; const pts = [];
-        for (let i = 0; i < ring.length; i += 2) {
-          const [x, y, z] = project(ring[i + 1], ring[i], lat0, lon0, 1);
-          if (z >= 0) any = true;
-          if (z < 0) { const l = Math.hypot(x, y) || 1; pts.push([x / l, y / l]); } else pts.push([x, y]);
-        }
-        if (!any) continue;
-        g.beginPath();
-        pts.forEach((p, i) => (i ? g.lineTo(cx + p[0] * R, cy - p[1] * R) : g.moveTo(cx + p[0] * R, cy - p[1] * R)));
-        g.closePath(); g.fill(); g.stroke();
-      }
-    }
+    if (land) drawLand(lat0, lon0, cx, cy, R);
     // shading toward the edge
     const sh = g.createRadialGradient(cx, cy, R * .55, cx, cy, R);
     sh.addColorStop(0, "rgba(0,0,0,0)"); sh.addColorStop(1, "rgba(0,0,0,.45)");
@@ -240,7 +344,7 @@
       size(); addEventListener("resize", size); addEventListener("load", size);
       if (window.visualViewport) visualViewport.addEventListener("resize", size);
       setTimeout(size, 600);                           // fonts and the error box can change the layout
-      fetch("/login-assets/land.json").then((r) => r.json()).then((j) => { land = j.rings; }).catch(() => {});
+      fetch("/login-assets/land.json").then((r) => r.json()).then((j) => { land = prepareLand(j.rings); }).catch(() => {});
       requestAnimationFrame(frame);
     }
     await Promise.all([sync(), loadInfo()]);

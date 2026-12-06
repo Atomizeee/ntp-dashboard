@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- **Fixed: the globe on the sign-in page filled with one flat colour** when turned toward South America, the Atlantic and some other views. Land outlines that cross the edge of the globe (Africa and Eurasia, Antarctica, small islands near the edge) are now cut off at the horizon correctly. Checked against 264 views around the globe in a browser.
+
 ## 0.3.2
 
 - **Turn the globe by hand.** On the sign-in page, drag the globe with a finger or the mouse to look around. It keeps turning for a moment after you let go. A round button appears to bring it back to the server's location, and a double-click does the same with a mouse. With "reduce motion" switched on in the system, it stops where you let go.
